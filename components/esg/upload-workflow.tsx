@@ -153,11 +153,21 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
   }, [isProcessing, currentStageIndex, stages.length, company, selectedFrameworks, uploadedFile, estimatedPages, detectedDocumentType, onAnalysisComplete])
 
   const handleStartAnalysis = () => {
-    if (!uploadedFile) return
-    setIsProcessing(true)
-    setCurrentStageIndex(0)
-    setStages(initialStages)
+  if (!uploadedFile && !company.trim()) return
+
+  setIsProcessing(true)
+  setCurrentStageIndex(0)
+  setStages(initialStages)
+
+  if (!uploadedFile && company.trim()) {
+    const demoFile = new File([], `${company.trim()}-sustainability-report-2024.pdf`, {
+      type: "application/pdf",
+    })
+    setUploadedFile(demoFile)
+    setEstimatedPages(156)
+    setDetectedDocumentType("Sustainability Report 2024")
   }
+}
 
   const handleRemoveFile = () => {
     setUploadedFile(null)
@@ -401,7 +411,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
           size="lg"
           className="w-full h-12 text-base font-medium"
           onClick={handleStartAnalysis}
-          disabled={!uploadedFile || selectedFrameworks.length === 0 || isProcessing}
+          disabled={(!uploadedFile && !company.trim()) || selectedFrameworks.length === 0 || isProcessing}
         >
           {isProcessing ? (
             <>
