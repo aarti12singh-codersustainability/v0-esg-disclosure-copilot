@@ -10,24 +10,26 @@ import { StrongestDisclosures, MissingGaps } from "@/components/esg/disclosures-
 import { RecommendedActions } from "@/components/esg/recommended-actions"
 import { ExportButtons } from "@/components/esg/export-buttons"
 
-// Mock data for demonstration
+// Mock data for demonstration - using exact scores from requirements
 const mockFrameworkScores = [
-  { id: "tcfd", name: "TCFD", score: 78, maxScore: 100, status: "good" as const, disclosures: 8, totalRequirements: 11 },
-  { id: "issb-s2", name: "ISSB S2", score: 65, maxScore: 100, status: "moderate" as const, disclosures: 12, totalRequirements: 18 },
-  { id: "cdp", name: "CDP Climate", score: 82, maxScore: 100, status: "excellent" as const, disclosures: 45, totalRequirements: 55 },
-  { id: "esrs-e1", name: "ESRS E1", score: 54, maxScore: 100, status: "moderate" as const, disclosures: 22, totalRequirements: 40 },
-  { id: "tnfd", name: "TNFD", score: 38, maxScore: 100, status: "needs-work" as const, disclosures: 6, totalRequirements: 16 },
+  { id: "tcfd", name: "TCFD", score: 78, readiness: "strong" as const, disclosures: 9, totalRequirements: 11 },
+  { id: "issb-s2", name: "ISSB S2", score: 64, readiness: "partial" as const, disclosures: 12, totalRequirements: 18 },
+  { id: "cdp", name: "CDP Climate", score: 71, readiness: "strong" as const, disclosures: 39, totalRequirements: 55 },
+  { id: "esrs-e1", name: "ESRS E1", score: 48, readiness: "early" as const, disclosures: 19, totalRequirements: 40 },
+  { id: "tnfd", name: "TNFD", score: 26, readiness: "limited" as const, disclosures: 4, totalRequirements: 16 },
 ]
 
 const mockEvidenceItems = [
-  { id: "1", framework: "TCFD", requirement: "Governance: Board oversight of climate risks", status: "met" as const, evidence: "Board ESG Committee oversees climate strategy quarterly", pageRef: "12" },
-  { id: "2", framework: "TCFD", requirement: "Strategy: Climate scenarios analysis", status: "partial" as const, evidence: "2°C scenario analyzed, but 1.5°C missing", pageRef: "34" },
-  { id: "3", framework: "ISSB S2", requirement: "Scope 3 emissions disclosure", status: "gap" as const, recommendation: "Calculate and disclose full Scope 3 categories" },
-  { id: "4", framework: "CDP", requirement: "Science-based targets commitment", status: "met" as const, evidence: "SBTi validated targets for 2030", pageRef: "8" },
-  { id: "5", framework: "ESRS E1", requirement: "Climate transition plan", status: "partial" as const, evidence: "High-level roadmap exists, detailed milestones needed", pageRef: "45" },
-  { id: "6", framework: "TNFD", requirement: "Nature-related dependencies", status: "gap" as const, recommendation: "Conduct LEAP assessment for nature dependencies" },
-  { id: "7", framework: "TCFD", requirement: "Physical risk assessment", status: "met" as const, evidence: "Asset-level physical risk mapping completed", pageRef: "52" },
-  { id: "8", framework: "ISSB S2", requirement: "Internal carbon pricing", status: "met" as const, evidence: "$85/tCO2e shadow price disclosed", pageRef: "28" },
+  { id: "1", framework: "TCFD", requirement: "Governance: Board oversight of climate risks", status: "met" as const, evidence: "Board ESG Committee oversees climate strategy quarterly with documented minutes", pageRef: "12", gap: undefined, recommendedFix: undefined },
+  { id: "2", framework: "TCFD", requirement: "Strategy: Climate scenarios analysis", status: "partial" as const, evidence: "2°C scenario analyzed with financial impacts", pageRef: "34", gap: "1.5°C scenario not included", recommendedFix: "Add IEA Net Zero 2050 scenario analysis" },
+  { id: "3", framework: "ISSB S2", requirement: "Scope 3 emissions disclosure", status: "missing" as const, evidence: undefined, pageRef: undefined, gap: "No Scope 3 categories quantified", recommendedFix: "Implement Scope 3 calculation methodology starting with Category 1 & 11" },
+  { id: "4", framework: "CDP", requirement: "Science-based targets commitment", status: "met" as const, evidence: "SBTi validated near-term targets for 2030 aligned with 1.5°C", pageRef: "8", gap: undefined, recommendedFix: undefined },
+  { id: "5", framework: "ESRS E1", requirement: "Climate transition plan", status: "partial" as const, evidence: "High-level net-zero roadmap published", pageRef: "45", gap: "Missing detailed milestones and CapEx allocation", recommendedFix: "Develop granular transition plan with interim targets and capital allocation" },
+  { id: "6", framework: "TNFD", requirement: "Nature-related dependencies mapping", status: "missing" as const, evidence: undefined, pageRef: undefined, gap: "No systematic assessment of ecosystem dependencies", recommendedFix: "Conduct LEAP analysis across priority operating locations" },
+  { id: "7", framework: "TCFD", requirement: "Physical risk assessment", status: "met" as const, evidence: "Asset-level chronic and acute physical risk analysis completed", pageRef: "52", gap: undefined, recommendedFix: undefined },
+  { id: "8", framework: "ISSB S2", requirement: "Internal carbon pricing mechanism", status: "met" as const, evidence: "$85/tCO2e shadow price applied to investment decisions", pageRef: "28", gap: undefined, recommendedFix: undefined },
+  { id: "9", framework: "ESRS E1", requirement: "GHG reduction targets", status: "met" as const, evidence: "42% reduction target by 2030 from 2019 baseline", pageRef: "22", gap: undefined, recommendedFix: undefined },
+  { id: "10", framework: "TNFD", requirement: "Nature-related risks disclosure", status: "partial" as const, evidence: "Water stress mentioned in risk factors", pageRef: "67", gap: "No biodiversity or land-use change assessment", recommendedFix: "Expand to cover full range of nature-related risks per TNFD guidance" },
 ]
 
 const mockStrongestDisclosures = [
