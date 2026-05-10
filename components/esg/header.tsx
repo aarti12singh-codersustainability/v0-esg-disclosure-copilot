@@ -10,7 +10,19 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 
-export function Header() {
+interface HeaderProps {
+  activeTab?: string
+  onTabChange?: (tab: string) => void
+}
+
+export function Header({ activeTab = "dashboard", onTabChange }: HeaderProps) {
+  const tabs = [
+    { id: "dashboard", label: "Dashboard" },
+    { id: "reports", label: "Reports" },
+    { id: "requirements", label: "Requirement Library" },
+    { id: "analytics", label: "Analytics" },
+  ]
+
   return (
     <header className="sticky top-0 z-50 w-full border-b bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/60">
       <div className="container flex h-16 items-center justify-between px-4 md:px-6">
@@ -28,19 +40,20 @@ export function Header() {
           </div>
         </div>
 
-        <nav className="hidden md:flex items-center gap-6">
-          <a href="#" className="text-sm font-medium text-foreground hover:text-primary transition-colors">
-            Dashboard
-          </a>
-          <a href="#" className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors">
-            Reports
-          </a>
-          <a href="#" className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors">
-            Frameworks
-          </a>
-          <a href="#" className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors">
-            Analytics
-          </a>
+        <nav className="hidden md:flex items-center gap-1">
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => onTabChange?.(tab.id)}
+              className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
+                activeTab === tab.id
+                  ? "text-foreground bg-muted"
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </nav>
 
         <div className="flex items-center gap-2">

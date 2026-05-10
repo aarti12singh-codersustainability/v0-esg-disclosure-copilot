@@ -11,6 +11,7 @@ import { AIWorkflowSection } from "@/components/esg/ai-workflow-section"
 import { StrongestDisclosures, MissingGaps } from "@/components/esg/disclosures-section"
 import { RecommendedActions } from "@/components/esg/recommended-actions"
 import { ExportButtons } from "@/components/esg/export-buttons"
+import { RequirementLibrary } from "@/components/esg/requirement-library"
 
 // Mock data for demonstration - using exact scores from requirements
 const mockFrameworkScores = [
@@ -87,6 +88,7 @@ interface AnalysisResult {
 export default function ESGDashboard() {
   const [showResults, setShowResults] = useState(false)
   const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null)
+  const [activeTab, setActiveTab] = useState("dashboard")
 
   const handleAnalysisComplete = (data: AnalysisResult) => {
     setAnalysisResult(data)
@@ -106,21 +108,25 @@ export default function ESGDashboard() {
 
   return (
     <div className="min-h-screen bg-background">
-      <Header />
+      <Header activeTab={activeTab} onTabChange={setActiveTab} />
       
       <main className="container px-4 py-8 md:px-6 lg:py-12">
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold tracking-tight text-foreground md:text-4xl text-balance">
-            ESG Disclosure Intelligence Copilot
-          </h1>
-          <p className="mt-2 text-lg text-muted-foreground text-pretty">
-            AI-powered analysis of corporate sustainability disclosures against leading ESG frameworks
-          </p>
-        </div>
-
-        {!showResults ? (
-          <UploadWorkflow onAnalysisComplete={handleAnalysisComplete} />
+        {activeTab === "requirements" ? (
+          <RequirementLibrary />
         ) : (
+          <>
+            <div className="mb-8">
+              <h1 className="text-3xl font-bold tracking-tight text-foreground md:text-4xl text-balance">
+                ESG Disclosure Intelligence Copilot
+              </h1>
+              <p className="mt-2 text-lg text-muted-foreground text-pretty">
+                AI-powered analysis of corporate sustainability disclosures against leading ESG frameworks
+              </p>
+            </div>
+
+            {!showResults ? (
+              <UploadWorkflow onAnalysisComplete={handleAnalysisComplete} />
+            ) : (
           <div className="space-y-8">
             {/* AI Analysis Workflow */}
             <AIWorkflowSection isComplete={true} />
@@ -174,8 +180,11 @@ export default function ESGDashboard() {
               >
                 Start New Analysis
               </button>
+</div>
             </div>
           </div>
+        )}
+          </>
         )}
       </main>
 
