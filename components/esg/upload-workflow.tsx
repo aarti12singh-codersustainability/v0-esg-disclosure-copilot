@@ -1,0 +1,447 @@
+"use client"
+
+import { useState, useCallback, useEffect } from "react"
+import { 
+  Upload, 
+  FileText, 
+  X, 
+  Sparkles, 
+  Search,
+  ScanSearch,
+  GitBranch,
+  AlertTriangle,
+  Lightbulb,
+  CheckCircle2,
+  Loader2,
+  Brain,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Badge } from "@/components/ui/badge"
+import { cn } from "@/lib/utils"
+import { DocumentPreview } from "./document-preview"
+
+const FRAMEWORKS = [
+  { id: "tcfd", name: "TCFD", description: "Task Force on Climate-related Financial Disclosures" },
+  { id: "issb-s2", name: "ISSB S2", description: "Climate-related Disclosures Standard" },
+  { id: "cdp", name: "CDP Climate", description: "Carbon Disclosure Project" },
+  { id: "esrs-e1", name: "ESRS E1", description: "European Sustainability Reporting Standards" },
+  { id: "tnfd", name: "TNFD", description: "Taskforce on Nature-related Financial Disclosures" },
+]
+
+interface WorkflowStage {
+  id: string
+  label: string
+  description: string
+  status: "pending" | "processing" | "complete"
+  result?: string
+  icon: React.ComponentType<{ className?: string }>
+}
+
+const initialStages: WorkflowStage[] = [
+  { id: "reading", label: "Reading document", description: "Analyzing PDF structure", status: "pending", icon: FileText },
+  { id: "extracting", label: "Extracting ESG disclosures", description: "Identifying sustainability statements", status: "pending", icon: ScanSearch },
+  { id: "detecting", label: "Detecting framework alignment", description: "Mapping to ESG frameworks", status: "pending", icon: GitBranch },
+  { id: "identifying", label: "Identifying disclosure gaps", description: "Finding missing requirements", status: "pending", icon: AlertTriangle },
+  { id: "generating", label: "Generating recommendations", description: "Creating actionable insights", status: "pending", icon: Lightbulb },
+]
+
+interface UploadWorkflowProps {
+  onAnalysisComplete: (data: {
+    company: string
+    frameworks: string[]
+    file: File
+    documentType: string
+    pages: number
+  }) => void
+}
+
+export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
+  const [company, setCompany] = useState("")
+  const [selectedFrameworks, setSelectedFrameworks] = useState<string[]>(["tcfd", "issb-s2", "cdp", "esrs-e1", "tnfd"])
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null)
+  const [isDragOver, setIsDragOver] = useState(false)
+  const [isProcessing, setIsProcessing] = useState(false)
+  const [stages, setStages] = useState<WorkflowStage[]>(initialStages)
+  const [currentStageIndex, setCurrentStageIndex] = useState(-1)
+  const [detectedDocumentType, setDetectedDocumentType] = useState<string | undefined>()
+  const [estimatedPages, setEstimatedPages] = useState<number | undefined>()
+
+  const toggleFramework = (id: string) => {
+    setSelectedFrameworks((prev) =>
+      prev.includes(id) ? prev.filter((f) => f !== id) : [...prev, id]
+    )
+  }
+
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault()
+    setIsDragOver(false)
+    const file = e.dataTransfer.files[0]
+    if (file && file.type === "application/pdf") {
+      setUploadedFile(file)
+      // Estimate pages based on file size (rough estimate: ~100KB per page for ESG reports)
+      const estimatedPageCount = Math.max(1, Math.round(file.size / 1024 / 100))
+      setEstimatedPages(estimatedPageCount)
+    }
+  }, [])
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (file) {
+      setUploadedFile(file)
+      const estimatedPageCount = Math.max(1, Math.round(file.size / 1024 / 100))
+      setEstimatedPages(estimatedPageCount)
+    }
+  }
+
+  const stageResults = [
+    `Parsed ${estimatedPages || 156} pages successfully`,
+    "Identified 847 ESG statements",
+    "Mapped to 140 framework requirements",
+    "Found 23 disclosure gaps",
+    "Generated 18 recommendations",
+  ]
+
+  // Process workflow stages
+  useEffect(() => {
+    if (!isProcessing || currentStageIndex < 0) return
+
+    if (currentStageIndex >= stages.length) {
+      // All stages complete
+      setTimeout(() => {
+        onAnalysisComplete({
+          company: company || "Sample Corporation",
+          frameworks: selectedFrameworks,
+          file: uploadedFile!,
+          documentType: detectedDocumentType || "Sustainability Report",
+          pages: estimatedPages || 156,
+        })
+      }, 500)
+      return
+    }
+
+    // Update current stage to processing
+    setStages((prev) =>
+      prev.map((stage, idx) => ({
+        ...stage,
+        status: idx < currentStageIndex ? "complete" : idx === currentStageIndex ? "processing" : "pending",
+        result: idx < currentStageIndex ? stageResults[idx] : undefined,
+      }))
+    )
+
+    // Detect document type during first stage
+    if (currentStageIndex === 0) {
+      setTimeout(() => {
+        setDetectedDocumentType("Sustainability Report 2024")
+      }, 400)
+    }
+
+    // Progress to next stage
+    const timer = setTimeout(() => {
+      setStages((prev) =>
+        prev.map((stage, idx) => ({
+          ...stage,
+          status: idx <= currentStageIndex ? "complete" : "pending",
+          result: idx <= currentStageIndex ? stageResults[idx] : undefined,
+        }))
+      )
+      setCurrentStageIndex((prev) => prev + 1)
+    }, 800 + Math.random() * 600)
+
+    return () => clearTimeout(timer)
+  }, [isProcessing, currentStageIndex, stages.length, company, selectedFrameworks, uploadedFile, estimatedPages, detectedDocumentType, onAnalysisComplete])
+
+  const handleStartAnalysis = () => {
+    if (!uploadedFile) return
+    setIsProcessing(true)
+    setCurrentStageIndex(0)
+    setStages(initialStages)
+  }
+
+  const handleRemoveFile = () => {
+    setUploadedFile(null)
+    setEstimatedPages(undefined)
+    setDetectedDocumentType(undefined)
+    setIsProcessing(false)
+    setCurrentStageIndex(-1)
+    setStages(initialStages)
+  }
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-3">
+      {/* Left Side - Upload Form */}
+      <div className="lg:col-span-2 space-y-6">
+        {/* Company Search */}
+        <Card className="border-border/50 shadow-sm">
+          <CardHeader className="pb-4">
+            <CardTitle className="text-xl">Company Search</CardTitle>
+            <CardDescription>
+              Search for a company or upload their ESG report directly
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder="Enter company name (e.g., Microsoft, Apple, Unilever)"
+                value={company}
+                onChange={(e) => setCompany(e.target.value)}
+                className="pl-10 h-11"
+                disabled={isProcessing}
+              />
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Upload Area */}
+        <Card className="border-border/50 shadow-sm">
+          <CardHeader className="pb-4">
+            <CardTitle className="text-xl">Upload ESG Report</CardTitle>
+            <CardDescription>
+              Upload a sustainability or ESG report for AI-powered analysis
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div
+              onDragOver={(e) => {
+                e.preventDefault()
+                if (!isProcessing) setIsDragOver(true)
+              }}
+              onDragLeave={() => setIsDragOver(false)}
+              onDrop={isProcessing ? undefined : handleDrop}
+              className={cn(
+                "border-2 border-dashed rounded-lg p-8 text-center transition-all duration-300",
+                isDragOver
+                  ? "border-primary bg-primary/5 scale-[1.02]"
+                  : "border-border hover:border-primary/50",
+                uploadedFile && !isProcessing && "border-primary/30 bg-primary/5",
+                isProcessing && "pointer-events-none opacity-50"
+              )}
+            >
+              {uploadedFile ? (
+                <div className="flex items-center justify-center gap-3">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary/10">
+                    <FileText className="h-6 w-6 text-primary" />
+                  </div>
+                  <div className="text-left">
+                    <p className="font-medium text-foreground">{uploadedFile.name}</p>
+                    <p className="text-sm text-muted-foreground">
+                      {(uploadedFile.size / 1024 / 1024).toFixed(2)} MB
+                      {estimatedPages && ` • ~${estimatedPages} pages`}
+                    </p>
+                  </div>
+                  {!isProcessing && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="ml-2"
+                      onClick={handleRemoveFile}
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-muted">
+                    <Upload className="h-8 w-8 text-muted-foreground" />
+                  </div>
+                  <p className="text-base font-medium text-foreground mb-1">
+                    Drop your ESG report here
+                  </p>
+                  <p className="text-sm text-muted-foreground mb-4">
+                    or click to browse files (PDF only, max 50MB)
+                  </p>
+                  <input
+                    type="file"
+                    accept=".pdf"
+                    onChange={handleFileChange}
+                    className="hidden"
+                    id="file-upload"
+                  />
+                  <Button variant="outline" size="sm" asChild>
+                    <label htmlFor="file-upload" className="cursor-pointer">
+                      Select File
+                    </label>
+                  </Button>
+                </>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Framework Selection */}
+        <Card className="border-border/50 shadow-sm">
+          <CardHeader className="pb-4">
+            <CardTitle className="text-xl">Framework Selection</CardTitle>
+            <CardDescription>
+              Select the ESG frameworks to assess disclosure alignment
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="flex flex-wrap gap-2">
+              {FRAMEWORKS.map((framework) => (
+                <Badge
+                  key={framework.id}
+                  variant={selectedFrameworks.includes(framework.id) ? "default" : "outline"}
+                  className={cn(
+                    "cursor-pointer px-4 py-2 text-sm transition-all",
+                    selectedFrameworks.includes(framework.id)
+                      ? "bg-primary hover:bg-primary/90"
+                      : "hover:bg-muted",
+                    isProcessing && "pointer-events-none opacity-50"
+                  )}
+                  onClick={() => !isProcessing && toggleFramework(framework.id)}
+                >
+                  {framework.name}
+                </Badge>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground mt-3">
+              {selectedFrameworks.length} framework{selectedFrameworks.length !== 1 ? "s" : ""} selected
+            </p>
+          </CardContent>
+        </Card>
+
+        {/* AI Processing Stages */}
+        {isProcessing && (
+          <Card className="border-primary/20 bg-primary/5 shadow-sm overflow-hidden">
+            <CardHeader className="pb-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
+                  <Brain className="h-5 w-5 text-primary animate-pulse" />
+                </div>
+                <div>
+                  <CardTitle className="text-lg">AI Analysis in Progress</CardTitle>
+                  <p className="text-sm text-muted-foreground">
+                    Processing your ESG report...
+                  </p>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-3">
+                {stages.map((stage, index) => {
+                  const Icon = stage.icon
+                  const isComplete = stage.status === "complete"
+                  const isActive = stage.status === "processing"
+
+                  return (
+                    <div
+                      key={stage.id}
+                      className={cn(
+                        "flex items-center gap-3 rounded-lg p-3 transition-all duration-300",
+                        isActive && "bg-background shadow-sm",
+                        isComplete && "opacity-80"
+                      )}
+                    >
+                      <div
+                        className={cn(
+                          "flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-all duration-300",
+                          isComplete && "bg-emerald-500 text-white",
+                          isActive && "bg-primary text-primary-foreground",
+                          stage.status === "pending" && "bg-muted text-muted-foreground"
+                        )}
+                      >
+                        {isActive ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : isComplete ? (
+                          <CheckCircle2 className="h-4 w-4" />
+                        ) : (
+                          <Icon className="h-4 w-4" />
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={cn(
+                              "font-medium text-sm transition-colors",
+                              isActive && "text-foreground",
+                              isComplete && "text-foreground",
+                              stage.status === "pending" && "text-muted-foreground"
+                            )}
+                          >
+                            {stage.label}
+                          </span>
+                          {isActive && (
+                            <span className="text-xs text-primary animate-pulse">
+                              Processing...
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {stage.result || stage.description}
+                        </p>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {/* Progress bar */}
+              <div className="mt-4 pt-3 border-t border-border/50">
+                <div className="flex items-center justify-between text-xs text-muted-foreground mb-2">
+                  <span>Analysis Progress</span>
+                  <span>{Math.round((currentStageIndex / stages.length) * 100)}%</span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+                  <div
+                    className="h-full bg-primary transition-all duration-500 ease-out rounded-full"
+                    style={{ width: `${(currentStageIndex / stages.length) * 100}%` }}
+                  />
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Analyze Button */}
+        <Button
+          size="lg"
+          className="w-full h-12 text-base font-medium"
+          onClick={handleStartAnalysis}
+          disabled={!uploadedFile || selectedFrameworks.length === 0 || isProcessing}
+        >
+          {isProcessing ? (
+            <>
+              <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+              Analyzing Disclosures...
+            </>
+          ) : (
+            <>
+              <Sparkles className="mr-2 h-5 w-5" />
+              Analyze Report
+            </>
+          )}
+        </Button>
+      </div>
+
+      {/* Right Side - Document Preview */}
+      <div className="lg:col-span-1">
+        {uploadedFile ? (
+          <DocumentPreview
+            file={uploadedFile}
+            isProcessing={isProcessing}
+            detectedType={detectedDocumentType}
+            estimatedPages={estimatedPages}
+          />
+        ) : (
+          <Card className="border-border/50 border-dashed h-full min-h-[400px]">
+            <CardContent className="flex flex-col items-center justify-center h-full text-center p-6">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-muted mb-4">
+                <FileText className="h-8 w-8 text-muted-foreground" />
+              </div>
+              <p className="text-sm font-medium text-muted-foreground mb-1">
+                No document uploaded
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Upload an ESG report to see preview
+              </p>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+    </div>
+  )
+}

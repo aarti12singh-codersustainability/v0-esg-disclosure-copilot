@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { Header } from "@/components/esg/header"
-import { AnalysisForm } from "@/components/esg/analysis-form"
+import { UploadWorkflow } from "@/components/esg/upload-workflow"
 import { ReportCard } from "@/components/esg/report-card"
 import { FrameworkScores } from "@/components/esg/framework-scores"
 import { EvidenceTable } from "@/components/esg/evidence-table"
@@ -76,19 +76,20 @@ const mockRecommendedActions = [
   { id: "6", title: "Implement Internal Audit of ESG Data", description: "Strengthen data quality controls and prepare for limited assurance on sustainability disclosures.", priority: "low" as const, effort: "quick-win" as const, category: "governance" as const, frameworks: ["ISSB S2", "ESRS E1"] },
 ]
 
-export default function ESGDashboard() {
-  const [isAnalyzing, setIsAnalyzing] = useState(false)
-  const [showResults, setShowResults] = useState(false)
-  const [companyName, setCompanyName] = useState("")
+interface AnalysisResult {
+  company: string
+  frameworks: string[]
+  file: File
+  documentType: string
+  pages: number
+}
 
-  const handleAnalyze = async (data: { company: string; frameworks: string[]; file: File | null }) => {
-    setIsAnalyzing(true)
-    setCompanyName(data.company || "Sample Corporation")
-    
-    // Simulate analysis delay
-    await new Promise((resolve) => setTimeout(resolve, 2500))
-    
-    setIsAnalyzing(false)
+export default function ESGDashboard() {
+  const [showResults, setShowResults] = useState(false)
+  const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null)
+
+  const handleAnalysisComplete = (data: AnalysisResult) => {
+    setAnalysisResult(data)
     setShowResults(true)
   }
 
@@ -100,24 +101,25 @@ export default function ESGDashboard() {
     console.log("Exporting Excel...")
   }
 
+  const companyName = analysisResult?.company || "Sample Corporation"
+  const reportPages = analysisResult?.pages || 156
+
   return (
     <div className="min-h-screen bg-background">
       <Header />
       
       <main className="container px-4 py-8 md:px-6 lg:py-12">
         <div className="mb-8">
-          <h1 className="text-3xl font-bold tracking-tight text-foreground md:text-4xl">
+          <h1 className="text-3xl font-bold tracking-tight text-foreground md:text-4xl text-balance">
             ESG Disclosure Intelligence Copilot
           </h1>
-          <p className="mt-2 text-lg text-muted-foreground">
+          <p className="mt-2 text-lg text-muted-foreground text-pretty">
             AI-powered analysis of corporate sustainability disclosures against leading ESG frameworks
           </p>
         </div>
 
         {!showResults ? (
-          <div className="mx-auto max-w-2xl">
-            <AnalysisForm onAnalyze={handleAnalyze} isAnalyzing={isAnalyzing} />
-          </div>
+          <UploadWorkflow onAnalysisComplete={handleAnalysisComplete} />
         ) : (
           <div className="space-y-8">
             {/* AI Analysis Workflow */}
@@ -130,8 +132,8 @@ export default function ESGDashboard() {
                 reportTitle={`${companyName} Sustainability Report 2024`}
                 reportDate="March 15, 2024"
                 reportYear={2024}
-                pages={156}
-                fileSize="12.4 MB"
+                pages={reportPages}
+                fileSize={analysisResult?.file ? `${(analysisResult.file.size / 1024 / 1024).toFixed(1)} MB` : "12.4 MB"}
                 sourceUrl="#"
               />
               <ExportButtons
@@ -164,7 +166,10 @@ export default function ESGDashboard() {
             {/* Back Button */}
             <div className="flex justify-center pt-4">
               <button
-                onClick={() => setShowResults(false)}
+                onClick={() => {
+                  setShowResults(false)
+                  setAnalysisResult(null)
+                }}
                 className="text-sm text-muted-foreground hover:text-foreground transition-colors underline-offset-4 hover:underline"
               >
                 Start New Analysis
