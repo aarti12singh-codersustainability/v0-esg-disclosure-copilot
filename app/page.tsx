@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import React, { useState } from "react"
 import { Header } from "@/components/esg/header"
 import { UploadWorkflow } from "@/components/esg/upload-workflow"
 import { ReportCard } from "@/components/esg/report-card"
@@ -89,12 +89,31 @@ export default function ESGDashboard() {
   const [showResults, setShowResults] = useState(false)
   const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null)
   const [activeTab, setActiveTab] = useState("dashboard")
+  const [companyInput, setCompanyInput] = useState("")
+  const [isSearching, setIsSearching] = useState(false)
 
   const handleAnalysisComplete = (data: AnalysisResult) => {
     setAnalysisResult(data)
     setShowResults(true)
   }
+const handleCompanySearch = () => {
+  if (!companyInput.trim()) return
 
+  setIsSearching(true)
+
+  setTimeout(() => {
+    setAnalysisResult({
+      company: companyInput,
+      frameworks: ["TCFD", "ISSB S2", "CDP"],
+      file: new File([], `${companyInput}-report.pdf`),
+      documentType: "Sustainability Report",
+      pages: 156,
+    })
+
+    setShowResults(true)
+    setIsSearching(false)
+  }, 1500)
+}
   const handleExportPDF = () => {
     console.log("Exporting PDF...")
   }
@@ -122,6 +141,26 @@ export default function ESGDashboard() {
               <p className="mt-2 text-lg text-muted-foreground text-pretty">
                 AI-powered analysis of corporate sustainability disclosures against leading ESG frameworks
               </p>
+              <div className="mt-6 flex gap-3">
+              <input
+              type="text"
+              value={companyInput}
+              onChange={(e) => setCompanyInput(e.target.value)}
+              placeholder="Enter company name..."
+               className="w-full rounded-lg border border-border px-4 py-2"
+                />
+
+             <button
+             onClick={handleCompanySearch}
+            className="rounded-lg bg-emerald-700 px-4 py-2 text-white hover:bg-emerald-800"
+     >
+    {isSearching ? "Analyzing..." : "Search"}
+  </button>
+</div>
+
+<p className="mt-2 text-xs text-muted-foreground">
+  Demo analysis using simulated ESG report workflow.
+</p>
             </div>
 
             {!showResults ? (
