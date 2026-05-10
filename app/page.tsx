@@ -187,24 +187,27 @@ export default function ESGDashboard() {
         )}
       </main>
 
-      <footer className="border-t bg-card mt-16">
-        <div className="container px-4 py-8 md:px-6">
-          <div className="flex flex-col items-center justify-between gap-4 md:flex-row">
-            <p className="text-sm text-muted-foreground">
-              ESG Disclosure Intelligence Copilot - Enterprise Sustainability Analytics
-            </p>
-            <div className="flex items-center gap-6">
-              <a href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                Documentation
-              </a>
-              <a href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                API
-              </a>
-              <a href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                Support
-              </a>
-            </div>
-          </div>
+      <footer className="mt-16 border-t border-border pt-6 pb-10 text-sm text-muted-foreground">
+        <div className="container px-4 md:px-6">
+          <p className="font-medium text-foreground mb-2">
+            AI ESG Disclosure Intelligence Copilot
+          </p>
+
+          <p className="mb-2">
+            Prototype developed by Aarti Singh for educational, research, and portfolio purposes.
+          </p>
+
+          <p className="mb-2">
+            This workflow uses publicly available ESG disclosures, sustainability reports, and reporting frameworks including TCFD, ISSB S2, CDP Climate, ESRS E1, and TNFD.
+          </p>
+
+          <p className="mb-2">
+            This project is not affiliated with, endorsed by, or officially connected to any reporting framework organization or company referenced within the prototype.
+          </p>
+
+          <p>
+            &copy; 2026 Aarti Singh. All rights reserved.
+          </p>
         </div>
       </footer>
     </div>
