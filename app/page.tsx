@@ -7,6 +7,7 @@ import { ReportCard } from "@/components/esg/report-card"
 import { FrameworkScores } from "@/components/esg/framework-scores"
 import { EvidenceTable } from "@/components/esg/evidence-table"
 import { AIIntelligenceSection } from "@/components/esg/ai-intelligence-section"
+import { AIWorkflowSection } from "@/components/esg/ai-workflow-section"
 import { StrongestDisclosures, MissingGaps } from "@/components/esg/disclosures-section"
 import { RecommendedActions } from "@/components/esg/recommended-actions"
 import { ExportButtons } from "@/components/esg/export-buttons"
@@ -119,6 +120,9 @@ export default function ESGDashboard() {
           </div>
         ) : (
           <div className="space-y-8">
+            {/* AI Analysis Workflow */}
+            <AIWorkflowSection isComplete={true} />
+
             {/* Export and Report Info Row */}
             <div className="grid gap-6 lg:grid-cols-2">
               <ReportCard
