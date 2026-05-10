@@ -180,7 +180,6 @@ export default function ESGDashboard() {
               >
                 Start New Analysis
               </button>
-</div>
             </div>
           </div>
         )}
