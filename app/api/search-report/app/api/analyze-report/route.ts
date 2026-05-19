@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import pdfParse from "pdf-parse"
+const pdfParse = require("pdf-parse")
 
 const TOPICS = [
   {
