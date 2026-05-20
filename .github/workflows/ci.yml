@@ -36,7 +36,10 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
+
+      - name: Install lint tooling
+        run: pnpm add --save-dev eslint@^9.0.0 eslint-config-next@16.2.4
 
       - name: Lint
         run: pnpm lint
