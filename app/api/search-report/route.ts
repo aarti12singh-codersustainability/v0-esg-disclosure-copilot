@@ -22,9 +22,7 @@ const BLOCKED_DOMAINS = [
 
 function getYear(text: string): number | null {
   const years = text.match(/\b20(2[0-9]|1[8-9])\b/g)
-
   if (!years) return null
-
   return Math.max(...years.map(Number))
 }
 
@@ -46,7 +44,6 @@ function companyWords(company: string) {
 
 function isBlocked(url: string) {
   const lower = url.toLowerCase()
-
   return BLOCKED_DOMAINS.some((domain) => lower.includes(domain))
 }
 
@@ -58,7 +55,6 @@ function scoreResult(result: TavilyResult, company: string) {
   const lowerTitle = title.toLowerCase()
   const lowerUrl = url.toLowerCase()
   const lowerContent = content.toLowerCase()
-
   const all = `${lowerTitle} ${lowerUrl} ${lowerContent}`
 
   const companySlug = normalizeCompany(company)
@@ -84,41 +80,46 @@ function scoreResult(result: TavilyResult, company: string) {
 
   if (isBlocked(url)) score -= 1000
 
-  // HARD PENALTY FOR WRONG COMPANY
+  // Hard penalty for wrong-company results.
   if (!titleHasCompany && !urlHasCompany && !contentHasCompany) {
     score -= 700
   }
 
-  // COMPANY MATCHING
+  // Exact company relevance.
   if (titleHasCompany) score += 120
   if (urlHasCompany) score += 120
   if (contentHasCompany) score += 40
 
-  // OFFICIAL / STRONG URL SIGNALS
+  // Official and strong URL signals.
   if (lowerUrl.includes("www.")) score += 10
   if (lowerUrl.includes("/files/")) score += 20
   if (lowerUrl.includes("/sustainability/")) score += 25
+  if (lowerUrl.includes("/environment/")) score += 25
+  if (lowerUrl.includes("/environment/pdf")) score += 75
   if (lowerUrl.includes("/esg/")) score += 25
   if (lowerUrl.includes("/investors/")) score += 18
+  if (lowerUrl.includes("/annual-report")) score += 18
 
-  // PDF BOOST
+  // PDF boost.
   if (lowerUrl.endsWith(".pdf") || lowerUrl.includes(".pdf")) {
-    score += 45
+    score += 50
   }
 
-  // REPORT TYPE SIGNALS
-  if (all.includes("sustainability statement")) score += 55
-  if (all.includes("sustainability report")) score += 50
-  if (all.includes("impact report")) score += 45
-  if (all.includes("environmental progress report")) score += 45
-  if (all.includes("esg report")) score += 40
-  if (all.includes("annual report and accounts")) score += 35
-  if (all.includes("annual report")) score += 25
-  if (all.includes("climate transition")) score += 25
-  if (all.includes("responsible business")) score += 20
-  if (all.includes("integrated annual report")) score += 20
+  // Report type signals.
+  if (all.includes("environmental progress report")) score += 90
+  if (all.includes("sustainability statement")) score += 70
+  if (all.includes("sustainability report")) score += 65
+  if (all.includes("impact report")) score += 60
+  if (all.includes("corporate responsibility report")) score += 55
+  if (all.includes("global impact report")) score += 55
+  if (all.includes("esg report")) score += 50
+  if (all.includes("annual report and accounts")) score += 42
+  if (all.includes("annual report")) score += 35
+  if (all.includes("climate transition")) score += 30
+  if (all.includes("responsible business")) score += 22
+  if (all.includes("integrated annual report")) score += 22
 
-  // ESG TOPICS
+  // ESG topic signals.
   if (all.includes("climate")) score += 10
   if (all.includes("biodiversity")) score += 8
   if (all.includes("emissions")) score += 8
@@ -127,16 +128,22 @@ function scoreResult(result: TavilyResult, company: string) {
   if (all.includes("net zero")) score += 8
   if (all.includes("science based target")) score += 10
 
-  // YEAR PRIORITIZATION
+  // Strong explicit year boosts from URL/title.
+  if (lowerUrl.includes("2026") || lowerTitle.includes("2026")) score += 150
+  if (lowerUrl.includes("2025") || lowerTitle.includes("2025")) score += 120
+  if (lowerUrl.includes("2024") || lowerTitle.includes("2024")) score += 35
+  if (lowerUrl.includes("2023") || lowerTitle.includes("2023")) score -= 20
+
+  // General year prioritization.
   const year = getYear(all)
 
   if (year) {
-    score += Math.min(100, Math.max(0, year - 2020) * 18)
+    score += Math.min(120, Math.max(0, year - 2020) * 20)
 
-    if (year >= 2026) score += 120
-    else if (year === 2025) score += 90
+    if (year >= 2026) score += 140
+    else if (year === 2025) score += 120
     else if (year === 2024) score += 40
-    else if (year < 2024) score -= 50
+    else if (year < 2024) score -= 60
   }
 
   return score
@@ -164,8 +171,7 @@ export async function GET(request: Request) {
       )
     }
 
-    // FORCE NEWER REPORTS
-    const query = `"${company}" 2025 sustainability report ESG report impact report annual report PDF official`
+    const query = `"${company}" 2025 sustainability report ESG report impact report environmental report annual report PDF official`
 
     const response = await fetch("https://api.tavily.com/search", {
       method: "POST",
@@ -195,15 +201,12 @@ export async function GET(request: Request) {
     }
 
     const data = await response.json()
-
     const rawResults: TavilyResult[] = data.results || []
 
     const rankedResults = rawResults
       .map((result) => {
         const text = `${result.title || ""} ${result.url || ""} ${result.content || ""}`
-
         const year = getYear(text)
-
         const score = scoreResult(result, company)
 
         return {
@@ -217,9 +220,9 @@ export async function GET(request: Request) {
               ? "PDF report"
               : "Web page",
           sourceConfidence:
-            score >= 220
+            score >= 240
               ? "High"
-              : score >= 120
+              : score >= 130
                 ? "Medium"
                 : "Low",
         }
@@ -240,7 +243,7 @@ export async function GET(request: Request) {
       selectedReport,
       results: rankedResults.slice(0, 5),
       note:
-        "Results are ranked to prioritize latest official company ESG, sustainability, annual, and impact report disclosures.",
+        "Results are ranked to prioritize latest official company ESG, sustainability, environmental, annual, and impact report disclosures.",
     })
   } catch (error) {
     return NextResponse.json(
