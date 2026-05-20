@@ -51,10 +51,10 @@ interface FoundReport {
 }
 
 const initialStages: WorkflowStage[] = [
-  { id: "reading", label: "Finding source document", description: "Searching official ESG reporting sources", status: "pending", icon: FileText },
-  { id: "extracting", label: "Extracting ESG disclosures", description: "Preparing climate, emissions, targets, and governance review", status: "pending", icon: ScanSearch },
+  { id: "reading", label: "Reading document", description: "Analyzing PDF structure", status: "pending", icon: FileText },
+  { id: "extracting", label: "Extracting ESG disclosures", description: "Identifying sustainability statements", status: "pending", icon: ScanSearch },
   { id: "detecting", label: "Detecting framework alignment", description: "Mapping to ESG frameworks", status: "pending", icon: GitBranch },
-  { id: "identifying", label: "Identifying disclosure gaps", description: "Finding missing or partial requirements", status: "pending", icon: AlertTriangle },
+  { id: "identifying", label: "Identifying disclosure gaps", description: "Finding missing requirements", status: "pending", icon: AlertTriangle },
   { id: "generating", label: "Generating recommendations", description: "Creating actionable insights", status: "pending", icon: Lightbulb },
 ]
 
@@ -90,12 +90,16 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault()
     setIsDragOver(false)
+
     const file = e.dataTransfer.files[0]
 
     if (file && file.type === "application/pdf") {
       setUploadedFile(file)
       setFoundReport(null)
       setSearchError("")
+      setCurrentStageIndex(-1)
+      setIsProcessing(false)
+
       const estimatedPageCount = Math.max(1, Math.round(file.size / 1024 / 100))
       setEstimatedPages(estimatedPageCount)
       setDetectedDocumentType("Uploaded ESG Report")
@@ -109,6 +113,9 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
       setUploadedFile(file)
       setFoundReport(null)
       setSearchError("")
+      setCurrentStageIndex(-1)
+      setIsProcessing(false)
+
       const estimatedPageCount = Math.max(1, Math.round(file.size / 1024 / 100))
       setEstimatedPages(estimatedPageCount)
       setDetectedDocumentType("Uploaded ESG Report")
@@ -116,9 +123,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
   }
 
   const stageResults = [
-    foundReport
-      ? `Official report found: ${foundReport.title}`
-      : `Prepared ${estimatedPages || "uploaded"} pages for review`,
+    `Prepared ${estimatedPages || "uploaded"} pages for review`,
     "Disclosure extraction workflow prepared",
     "Selected frameworks prepared for evaluation",
     "Disclosure completeness review prepared",
@@ -129,6 +134,9 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
     if (!isProcessing || currentStageIndex < 0) return
 
     if (currentStageIndex >= stages.length) {
+      setIsProcessing(false)
+      setCurrentStageIndex(-1)
+
       setTimeout(() => {
         const sourceFile =
           uploadedFile ||
@@ -145,7 +153,8 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
           documentType: foundReport?.title || detectedDocumentType || "Sustainability Report",
           pages: estimatedPages || 0,
         })
-      }, 500)
+      }, 300)
+
       return
     }
 
@@ -166,7 +175,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
         }))
       )
       setCurrentStageIndex((prev) => prev + 1)
-    }, 800 + Math.random() * 600)
+    }, 800)
 
     return () => clearTimeout(timer)
   }, [
@@ -180,7 +189,6 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
     detectedDocumentType,
     onAnalysisComplete,
     foundReport,
-    stageResults,
   ])
 
   const handleStartAnalysis = async () => {
@@ -191,11 +199,13 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
 
     if (!uploadedFile && company.trim()) {
       setIsProcessing(true)
-      setCurrentStageIndex(0)
-      setStages(initialStages)
+      setCurrentStageIndex(-1)
 
       try {
-        const response = await fetch(`/api/search-report?company=${encodeURIComponent(company.trim())}`)
+        const response = await fetch(
+          `/api/search-report?company=${encodeURIComponent(company.trim())}`
+        )
+
         const data = await response.json()
 
         if (!response.ok || !data.success) {
@@ -207,6 +217,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
         setEstimatedPages(0)
       } catch (error) {
         setSearchError(error instanceof Error ? error.message : "Search failed")
+      } finally {
         setIsProcessing(false)
         setCurrentStageIndex(-1)
       }
@@ -214,9 +225,9 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
       return
     }
 
-    setIsProcessing(true)
-    setCurrentStageIndex(0)
     setStages(initialStages)
+    setCurrentStageIndex(0)
+    setIsProcessing(true)
   }
 
   const handleRemoveFile = () => {
@@ -258,7 +269,9 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
                 <p className="font-medium text-emerald-950">Official report found</p>
                 <p className="mt-1 text-emerald-900">{foundReport.title}</p>
                 <p className="mt-1 text-xs text-emerald-800">
-                  Confidence: {foundReport.sourceConfidence || "Not rated"} • Year: {foundReport.year || "Not detected"} • Source: {foundReport.sourceType || "Report source"}
+                  Confidence: {foundReport.sourceConfidence || "Not rated"} • Year:{" "}
+                  {foundReport.year || "Not detected"} • Source:{" "}
+                  {foundReport.sourceType || "Report source"}
                 </p>
                 <a
                   href={foundReport.url}
@@ -385,7 +398,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
           </CardContent>
         </Card>
 
-        {isProcessing && (
+        {isProcessing && currentStageIndex >= 0 && (
           <Card className="border-primary/20 bg-primary/5 shadow-sm overflow-hidden">
             <CardHeader className="pb-3">
               <div className="flex items-center gap-3">
@@ -396,7 +409,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
                 <div>
                   <CardTitle className="text-lg">AI Analysis in Progress</CardTitle>
                   <p className="text-sm text-muted-foreground">
-                    Processing ESG disclosure workflow...
+                    Processing uploaded ESG report...
                   </p>
                 </div>
               </div>
@@ -476,7 +489,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
           {isProcessing ? (
             <>
               <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-              Analyzing Disclosures...
+              Searching...
             </>
           ) : (
             <>
