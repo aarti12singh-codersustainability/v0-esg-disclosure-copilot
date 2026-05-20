@@ -16,12 +16,30 @@ const BLOCKED_DOMAINS = [
   "researchgate.net",
   "slideshare.net",
   "academia.edu",
+  "medium.com",
+  "glassdoor.com",
 ]
 
 function getYear(text: string): number | null {
   const years = text.match(/\b20(2[0-9]|1[8-9])\b/g)
   if (!years) return null
   return Math.max(...years.map(Number))
+}
+
+function normalizeCompany(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]/g, "")
+}
+
+function companyWords(company: string) {
+  return company
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .split(/\s+/)
+    .map((word) => word.replace(/[^a-z0-9]/g, ""))
+    .filter((word) => word.length > 2)
 }
 
 function isBlocked(url: string) {
@@ -37,20 +55,47 @@ function scoreResult(result: TavilyResult, company: string) {
   const lowerTitle = title.toLowerCase()
   const lowerUrl = url.toLowerCase()
   const lowerContent = content.toLowerCase()
-  const companySlug = company.toLowerCase().replace(/\s+/g, "")
   const all = `${lowerTitle} ${lowerUrl} ${lowerContent}`
+
+  const companySlug = normalizeCompany(company)
+  const words = companyWords(company)
+
+  const normalizedTitle = normalizeCompany(title)
+  const normalizedUrl = normalizeCompany(url)
+  const normalizedContent = normalizeCompany(content)
+
+  const titleHasCompany =
+    normalizedTitle.includes(companySlug) ||
+    words.some((word) => normalizedTitle.includes(word))
+
+  const urlHasCompany =
+    normalizedUrl.includes(companySlug) ||
+    words.some((word) => normalizedUrl.includes(word))
+
+  const contentHasCompany =
+    normalizedContent.includes(companySlug) ||
+    words.some((word) => normalizedContent.includes(word))
 
   let score = 0
 
   if (isBlocked(url)) score -= 1000
 
-  if (lowerUrl.includes(companySlug)) score += 45
+  // Strongly punish results that do not clearly reference the searched company.
+  if (!titleHasCompany && !urlHasCompany && !contentHasCompany) {
+    score -= 500
+  }
+
+  if (titleHasCompany) score += 100
+  if (urlHasCompany) score += 100
+  if (contentHasCompany) score += 35
+
   if (lowerUrl.includes("www.")) score += 10
   if (lowerUrl.includes("/files/")) score += 20
   if (lowerUrl.endsWith(".pdf") || lowerUrl.includes(".pdf")) score += 35
 
   if (all.includes("sustainability statement")) score += 50
   if (all.includes("sustainability report")) score += 45
+  if (all.includes("impact report")) score += 42
   if (all.includes("esg report")) score += 38
   if (all.includes("annual report and accounts")) score += 35
   if (all.includes("annual report")) score += 25
@@ -94,7 +139,7 @@ export async function GET(request: Request) {
       )
     }
 
-    const query = `${company} latest sustainability report ESG report annual report climate report PDF official company website`
+    const query = `"${company}" official sustainability report ESG annual report impact report PDF`
 
     const response = await fetch("https://api.tavily.com/search", {
       method: "POST",
@@ -141,10 +186,10 @@ export async function GET(request: Request) {
           sourceType:
             result.url?.toLowerCase().includes(".pdf") ? "PDF report" : "Web page",
           sourceConfidence:
-            score >= 90 ? "High" : score >= 55 ? "Medium" : "Low",
+            score >= 150 ? "High" : score >= 80 ? "Medium" : "Low",
         }
       })
-      .filter((result) => result.url && !isBlocked(result.url))
+      .filter((result) => result.url && !isBlocked(result.url) && result.score > 0)
       .sort((a, b) => b.score - a.score)
 
     const selectedReport = rankedResults[0] || null
@@ -154,7 +199,7 @@ export async function GET(request: Request) {
       company,
       selectedReport,
       results: rankedResults.slice(0, 5),
-      note: "Results are ranked to prioritize official company ESG, sustainability, annual report, and PDF sources.",
+      note: "Results are ranked to prioritize exact company matches, official ESG/sustainability/annual/impact reports, PDFs, and recent reporting years.",
     })
   } catch (error) {
     return NextResponse.json(
