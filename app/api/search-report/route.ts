@@ -22,7 +22,9 @@ const BLOCKED_DOMAINS = [
 
 function getYear(text: string): number | null {
   const years = text.match(/\b20(2[0-9]|1[8-9])\b/g)
+
   if (!years) return null
+
   return Math.max(...years.map(Number))
 }
 
@@ -44,6 +46,7 @@ function companyWords(company: string) {
 
 function isBlocked(url: string) {
   const lower = url.toLowerCase()
+
   return BLOCKED_DOMAINS.some((domain) => lower.includes(domain))
 }
 
@@ -55,6 +58,7 @@ function scoreResult(result: TavilyResult, company: string) {
   const lowerTitle = title.toLowerCase()
   const lowerUrl = url.toLowerCase()
   const lowerContent = content.toLowerCase()
+
   const all = `${lowerTitle} ${lowerUrl} ${lowerContent}`
 
   const companySlug = normalizeCompany(company)
@@ -80,39 +84,59 @@ function scoreResult(result: TavilyResult, company: string) {
 
   if (isBlocked(url)) score -= 1000
 
-  // Strongly punish results that do not clearly reference the searched company.
+  // HARD PENALTY FOR WRONG COMPANY
   if (!titleHasCompany && !urlHasCompany && !contentHasCompany) {
-    score -= 500
+    score -= 700
   }
 
-  if (titleHasCompany) score += 100
-  if (urlHasCompany) score += 100
-  if (contentHasCompany) score += 35
+  // COMPANY MATCHING
+  if (titleHasCompany) score += 120
+  if (urlHasCompany) score += 120
+  if (contentHasCompany) score += 40
 
+  // OFFICIAL / STRONG URL SIGNALS
   if (lowerUrl.includes("www.")) score += 10
   if (lowerUrl.includes("/files/")) score += 20
-  if (lowerUrl.endsWith(".pdf") || lowerUrl.includes(".pdf")) score += 35
+  if (lowerUrl.includes("/sustainability/")) score += 25
+  if (lowerUrl.includes("/esg/")) score += 25
+  if (lowerUrl.includes("/investors/")) score += 18
 
-  if (all.includes("sustainability statement")) score += 50
-  if (all.includes("sustainability report")) score += 45
-  if (all.includes("impact report")) score += 42
-  if (all.includes("esg report")) score += 38
+  // PDF BOOST
+  if (lowerUrl.endsWith(".pdf") || lowerUrl.includes(".pdf")) {
+    score += 45
+  }
+
+  // REPORT TYPE SIGNALS
+  if (all.includes("sustainability statement")) score += 55
+  if (all.includes("sustainability report")) score += 50
+  if (all.includes("impact report")) score += 45
+  if (all.includes("environmental progress report")) score += 45
+  if (all.includes("esg report")) score += 40
   if (all.includes("annual report and accounts")) score += 35
   if (all.includes("annual report")) score += 25
   if (all.includes("climate transition")) score += 25
-  if (all.includes("responsible business")) score += 15
+  if (all.includes("responsible business")) score += 20
   if (all.includes("integrated annual report")) score += 20
 
-  if (all.includes("latest")) score += 10
-  if (all.includes("climate")) score += 8
-  if (all.includes("biodiversity")) score += 6
-  if (all.includes("emissions")) score += 6
-  if (all.includes("tcfd")) score += 6
-  if (all.includes("scope 3")) score += 6
+  // ESG TOPICS
+  if (all.includes("climate")) score += 10
+  if (all.includes("biodiversity")) score += 8
+  if (all.includes("emissions")) score += 8
+  if (all.includes("scope 3")) score += 8
+  if (all.includes("tcfd")) score += 8
+  if (all.includes("net zero")) score += 8
+  if (all.includes("science based target")) score += 10
 
+  // YEAR PRIORITIZATION
   const year = getYear(all)
+
   if (year) {
-    score += Math.min(30, Math.max(0, year - 2020) * 6)
+    score += Math.min(100, Math.max(0, year - 2020) * 18)
+
+    if (year >= 2026) score += 120
+    else if (year === 2025) score += 90
+    else if (year === 2024) score += 40
+    else if (year < 2024) score -= 50
   }
 
   return score
@@ -121,6 +145,7 @@ function scoreResult(result: TavilyResult, company: string) {
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url)
+
     const company = searchParams.get("company")?.trim()
 
     if (!company) {
@@ -139,7 +164,8 @@ export async function GET(request: Request) {
       )
     }
 
-    const query = `"${company}" official sustainability report ESG annual report impact report PDF`
+    // FORCE NEWER REPORTS
+    const query = `"${company}" 2025 sustainability report ESG report impact report annual report PDF official`
 
     const response = await fetch("https://api.tavily.com/search", {
       method: "POST",
@@ -149,8 +175,8 @@ export async function GET(request: Request) {
       },
       body: JSON.stringify({
         query,
-        search_depth: "basic",
-        max_results: 10,
+        search_depth: "advanced",
+        max_results: 12,
         include_answer: false,
         include_raw_content: false,
       }),
@@ -169,12 +195,15 @@ export async function GET(request: Request) {
     }
 
     const data = await response.json()
+
     const rawResults: TavilyResult[] = data.results || []
 
     const rankedResults = rawResults
       .map((result) => {
         const text = `${result.title || ""} ${result.url || ""} ${result.content || ""}`
+
         const year = getYear(text)
+
         const score = scoreResult(result, company)
 
         return {
@@ -184,12 +213,23 @@ export async function GET(request: Request) {
           year,
           score,
           sourceType:
-            result.url?.toLowerCase().includes(".pdf") ? "PDF report" : "Web page",
+            result.url?.toLowerCase().includes(".pdf")
+              ? "PDF report"
+              : "Web page",
           sourceConfidence:
-            score >= 150 ? "High" : score >= 80 ? "Medium" : "Low",
+            score >= 220
+              ? "High"
+              : score >= 120
+                ? "Medium"
+                : "Low",
         }
       })
-      .filter((result) => result.url && !isBlocked(result.url) && result.score > 0)
+      .filter(
+        (result) =>
+          result.url &&
+          !isBlocked(result.url) &&
+          result.score > 0
+      )
       .sort((a, b) => b.score - a.score)
 
     const selectedReport = rankedResults[0] || null
@@ -199,13 +239,17 @@ export async function GET(request: Request) {
       company,
       selectedReport,
       results: rankedResults.slice(0, 5),
-      note: "Results are ranked to prioritize exact company matches, official ESG/sustainability/annual/impact reports, PDFs, and recent reporting years.",
+      note:
+        "Results are ranked to prioritize latest official company ESG, sustainability, annual, and impact report disclosures.",
     })
   } catch (error) {
     return NextResponse.json(
       {
         error: "Search failed",
-        details: error instanceof Error ? error.message : String(error),
+        details:
+          error instanceof Error
+            ? error.message
+            : String(error),
       },
       { status: 500 }
     )
