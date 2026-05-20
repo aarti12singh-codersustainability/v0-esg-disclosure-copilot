@@ -1,11 +1,11 @@
 "use client"
 
 import { useState, useCallback, useEffect } from "react"
-import { 
-  Upload, 
-  FileText, 
-  X, 
-  Sparkles, 
+import {
+  Upload,
+  FileText,
+  X,
+  Sparkles,
   Search,
   ScanSearch,
   GitBranch,
@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   Loader2,
   Brain,
+  ExternalLink,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -39,11 +40,21 @@ interface WorkflowStage {
   icon: React.ComponentType<{ className?: string }>
 }
 
+interface FoundReport {
+  title: string
+  url: string
+  year?: number | null
+  sourceType?: string
+  sourceConfidence?: string
+  score?: number
+  content?: string
+}
+
 const initialStages: WorkflowStage[] = [
-  { id: "reading", label: "Reading document", description: "Analyzing PDF structure", status: "pending", icon: FileText },
-  { id: "extracting", label: "Extracting ESG disclosures", description: "Identifying sustainability statements", status: "pending", icon: ScanSearch },
+  { id: "reading", label: "Finding source document", description: "Searching official ESG reporting sources", status: "pending", icon: FileText },
+  { id: "extracting", label: "Extracting ESG disclosures", description: "Preparing climate, emissions, targets, and governance review", status: "pending", icon: ScanSearch },
   { id: "detecting", label: "Detecting framework alignment", description: "Mapping to ESG frameworks", status: "pending", icon: GitBranch },
-  { id: "identifying", label: "Identifying disclosure gaps", description: "Finding missing requirements", status: "pending", icon: AlertTriangle },
+  { id: "identifying", label: "Identifying disclosure gaps", description: "Finding missing or partial requirements", status: "pending", icon: AlertTriangle },
   { id: "generating", label: "Generating recommendations", description: "Creating actionable insights", status: "pending", icon: Lightbulb },
 ]
 
@@ -67,6 +78,8 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
   const [currentStageIndex, setCurrentStageIndex] = useState(-1)
   const [detectedDocumentType, setDetectedDocumentType] = useState<string | undefined>()
   const [estimatedPages, setEstimatedPages] = useState<number | undefined>()
+  const [foundReport, setFoundReport] = useState<FoundReport | null>(null)
+  const [searchError, setSearchError] = useState("")
 
   const toggleFramework = (id: string) => {
     setSelectedFrameworks((prev) =>
@@ -78,50 +91,64 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
     e.preventDefault()
     setIsDragOver(false)
     const file = e.dataTransfer.files[0]
+
     if (file && file.type === "application/pdf") {
       setUploadedFile(file)
-      // Estimate pages based on file size (rough estimate: ~100KB per page for ESG reports)
+      setFoundReport(null)
+      setSearchError("")
       const estimatedPageCount = Math.max(1, Math.round(file.size / 1024 / 100))
       setEstimatedPages(estimatedPageCount)
+      setDetectedDocumentType("Uploaded ESG Report")
     }
   }, [])
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
+
     if (file) {
       setUploadedFile(file)
+      setFoundReport(null)
+      setSearchError("")
       const estimatedPageCount = Math.max(1, Math.round(file.size / 1024 / 100))
       setEstimatedPages(estimatedPageCount)
+      setDetectedDocumentType("Uploaded ESG Report")
     }
   }
 
   const stageResults = [
-    `Parsed ${estimatedPages || 156} pages successfully`,
-    "Identified 847 ESG statements",
-    "Mapped to 140 framework requirements",
-    "Found 23 disclosure gaps",
-    "Generated 18 recommendations",
+    foundReport
+      ? `Official report found: ${foundReport.title}`
+      : `Prepared ${estimatedPages || "uploaded"} pages for review`,
+    "Disclosure extraction workflow prepared",
+    "Selected frameworks prepared for evaluation",
+    "Disclosure completeness review prepared",
+    "Evidence-based recommendation workflow prepared",
   ]
 
-  // Process workflow stages
   useEffect(() => {
     if (!isProcessing || currentStageIndex < 0) return
 
     if (currentStageIndex >= stages.length) {
-      // All stages complete
       setTimeout(() => {
+        const sourceFile =
+          uploadedFile ||
+          new File(
+            [`Official report URL: ${foundReport?.url || "No report URL found"}`],
+            `${company.trim() || "company"}-official-report-source.txt`,
+            { type: "text/plain" }
+          )
+
         onAnalysisComplete({
           company: company || "Sample Corporation",
           frameworks: selectedFrameworks,
-          file: uploadedFile!,
-          documentType: detectedDocumentType || "Sustainability Report",
-          pages: estimatedPages || 156,
+          file: sourceFile,
+          documentType: foundReport?.title || detectedDocumentType || "Sustainability Report",
+          pages: estimatedPages || 0,
         })
       }, 500)
       return
     }
 
-    // Update current stage to processing
     setStages((prev) =>
       prev.map((stage, idx) => ({
         ...stage,
@@ -130,14 +157,6 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
       }))
     )
 
-    // Detect document type during first stage
-    if (currentStageIndex === 0) {
-      setTimeout(() => {
-        setDetectedDocumentType("Sustainability Report 2024")
-      }, 400)
-    }
-
-    // Progress to next stage
     const timer = setTimeout(() => {
       setStages((prev) =>
         prev.map((stage, idx) => ({
@@ -150,29 +169,62 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
     }, 800 + Math.random() * 600)
 
     return () => clearTimeout(timer)
-  }, [isProcessing, currentStageIndex, stages.length, company, selectedFrameworks, uploadedFile, estimatedPages, detectedDocumentType, onAnalysisComplete])
+  }, [
+    isProcessing,
+    currentStageIndex,
+    stages.length,
+    company,
+    selectedFrameworks,
+    uploadedFile,
+    estimatedPages,
+    detectedDocumentType,
+    onAnalysisComplete,
+    foundReport,
+    stageResults,
+  ])
 
-  const handleStartAnalysis = () => {
-  if (!uploadedFile && !company.trim()) return
+  const handleStartAnalysis = async () => {
+    if (!uploadedFile && !company.trim()) return
 
-  setIsProcessing(true)
-  setCurrentStageIndex(0)
-  setStages(initialStages)
+    setSearchError("")
+    setFoundReport(null)
 
-  if (!uploadedFile && company.trim()) {
-    const demoFile = new File([], `${company.trim()}-sustainability-report-2024.pdf`, {
-      type: "application/pdf",
-    })
-    setUploadedFile(demoFile)
-    setEstimatedPages(156)
-    setDetectedDocumentType("Sustainability Report 2024")
+    if (!uploadedFile && company.trim()) {
+      setIsProcessing(true)
+      setCurrentStageIndex(0)
+      setStages(initialStages)
+
+      try {
+        const response = await fetch(`/api/search-report?company=${encodeURIComponent(company.trim())}`)
+        const data = await response.json()
+
+        if (!response.ok || !data.success) {
+          throw new Error(data.error || "Report search failed")
+        }
+
+        setFoundReport(data.selectedReport)
+        setDetectedDocumentType(data.selectedReport?.title || "Official report found")
+        setEstimatedPages(0)
+      } catch (error) {
+        setSearchError(error instanceof Error ? error.message : "Search failed")
+        setIsProcessing(false)
+        setCurrentStageIndex(-1)
+      }
+
+      return
+    }
+
+    setIsProcessing(true)
+    setCurrentStageIndex(0)
+    setStages(initialStages)
   }
-}
 
   const handleRemoveFile = () => {
     setUploadedFile(null)
     setEstimatedPages(undefined)
     setDetectedDocumentType(undefined)
+    setFoundReport(null)
+    setSearchError("")
     setIsProcessing(false)
     setCurrentStageIndex(-1)
     setStages(initialStages)
@@ -180,9 +232,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
 
   return (
     <div className="grid gap-6 lg:grid-cols-3">
-      {/* Left Side - Upload Form */}
       <div className="lg:col-span-2 space-y-6">
-        {/* Company Search */}
         <Card className="border-border/50 shadow-sm">
           <CardHeader className="pb-4">
             <CardTitle className="text-xl">Company Search</CardTitle>
@@ -190,21 +240,43 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
               Search for a company or upload their ESG report directly
             </CardDescription>
           </CardHeader>
+
           <CardContent>
             <div className="relative">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                placeholder="Enter company name (e.g., Microsoft, Apple, Unilever)"
+                placeholder="Enter company name, e.g., Microsoft, Apple, Unilever"
                 value={company}
                 onChange={(e) => setCompany(e.target.value)}
                 className="pl-10 h-11"
                 disabled={isProcessing}
               />
             </div>
+
+            {foundReport && (
+              <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm">
+                <p className="font-medium text-emerald-950">Official report found</p>
+                <p className="mt-1 text-emerald-900">{foundReport.title}</p>
+                <p className="mt-1 text-xs text-emerald-800">
+                  Confidence: {foundReport.sourceConfidence || "Not rated"} • Year: {foundReport.year || "Not detected"} • Source: {foundReport.sourceType || "Report source"}
+                </p>
+                <a
+                  href={foundReport.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-emerald-950 underline"
+                >
+                  View source report <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            )}
+
+            {searchError && (
+              <p className="mt-3 text-sm text-red-600">{searchError}</p>
+            )}
           </CardContent>
         </Card>
 
-        {/* Upload Area */}
         <Card className="border-border/50 shadow-sm">
           <CardHeader className="pb-4">
             <CardTitle className="text-xl">Upload ESG Report</CardTitle>
@@ -212,6 +284,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
               Upload a sustainability or ESG report for AI-powered analysis
             </CardDescription>
           </CardHeader>
+
           <CardContent>
             <div
               onDragOver={(e) => {
@@ -222,9 +295,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
               onDrop={isProcessing ? undefined : handleDrop}
               className={cn(
                 "border-2 border-dashed rounded-lg p-8 text-center transition-all duration-300",
-                isDragOver
-                  ? "border-primary bg-primary/5 scale-[1.02]"
-                  : "border-border hover:border-primary/50",
+                isDragOver ? "border-primary bg-primary/5 scale-[1.02]" : "border-border hover:border-primary/50",
                 uploadedFile && !isProcessing && "border-primary/30 bg-primary/5",
                 isProcessing && "pointer-events-none opacity-50"
               )}
@@ -234,6 +305,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
                   <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary/10">
                     <FileText className="h-6 w-6 text-primary" />
                   </div>
+
                   <div className="text-left">
                     <p className="font-medium text-foreground">{uploadedFile.name}</p>
                     <p className="text-sm text-muted-foreground">
@@ -241,13 +313,9 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
                       {estimatedPages && ` • ~${estimatedPages} pages`}
                     </p>
                   </div>
+
                   {!isProcessing && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="ml-2"
-                      onClick={handleRemoveFile}
-                    >
+                    <Button variant="ghost" size="icon" className="ml-2" onClick={handleRemoveFile}>
                       <X className="h-4 w-4" />
                     </Button>
                   )}
@@ -257,12 +325,15 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
                   <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-muted">
                     <Upload className="h-8 w-8 text-muted-foreground" />
                   </div>
+
                   <p className="text-base font-medium text-foreground mb-1">
                     Drop your ESG report here
                   </p>
+
                   <p className="text-sm text-muted-foreground mb-4">
-                    or click to browse files (PDF only, max 50MB)
+                    or click to browse files. PDF only, max 50MB.
                   </p>
+
                   <input
                     type="file"
                     accept=".pdf"
@@ -270,6 +341,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
                     className="hidden"
                     id="file-upload"
                   />
+
                   <Button variant="outline" size="sm" asChild>
                     <label htmlFor="file-upload" className="cursor-pointer">
                       Select File
@@ -281,7 +353,6 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
           </CardContent>
         </Card>
 
-        {/* Framework Selection */}
         <Card className="border-border/50 shadow-sm">
           <CardHeader className="pb-4">
             <CardTitle className="text-xl">Framework Selection</CardTitle>
@@ -289,6 +360,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
               Select the ESG frameworks to assess disclosure alignment
             </CardDescription>
           </CardHeader>
+
           <CardContent>
             <div className="flex flex-wrap gap-2">
               {FRAMEWORKS.map((framework) => (
@@ -297,9 +369,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
                   variant={selectedFrameworks.includes(framework.id) ? "default" : "outline"}
                   className={cn(
                     "cursor-pointer px-4 py-2 text-sm transition-all",
-                    selectedFrameworks.includes(framework.id)
-                      ? "bg-primary hover:bg-primary/90"
-                      : "hover:bg-muted",
+                    selectedFrameworks.includes(framework.id) ? "bg-primary hover:bg-primary/90" : "hover:bg-muted",
                     isProcessing && "pointer-events-none opacity-50"
                   )}
                   onClick={() => !isProcessing && toggleFramework(framework.id)}
@@ -308,13 +378,13 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
                 </Badge>
               ))}
             </div>
+
             <p className="text-xs text-muted-foreground mt-3">
               {selectedFrameworks.length} framework{selectedFrameworks.length !== 1 ? "s" : ""} selected
             </p>
           </CardContent>
         </Card>
 
-        {/* AI Processing Stages */}
         {isProcessing && (
           <Card className="border-primary/20 bg-primary/5 shadow-sm overflow-hidden">
             <CardHeader className="pb-3">
@@ -322,17 +392,19 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
                 <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
                   <Brain className="h-5 w-5 text-primary animate-pulse" />
                 </div>
+
                 <div>
                   <CardTitle className="text-lg">AI Analysis in Progress</CardTitle>
                   <p className="text-sm text-muted-foreground">
-                    Processing your ESG report...
+                    Processing ESG disclosure workflow...
                   </p>
                 </div>
               </div>
             </CardHeader>
+
             <CardContent>
               <div className="space-y-3">
-                {stages.map((stage, index) => {
+                {stages.map((stage) => {
                   const Icon = stage.icon
                   const isComplete = stage.status === "complete"
                   const isActive = stage.status === "processing"
@@ -362,6 +434,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
                           <Icon className="h-4 w-4" />
                         )}
                       </div>
+
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">
                           <span
@@ -374,12 +447,14 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
                           >
                             {stage.label}
                           </span>
+
                           {isActive && (
                             <span className="text-xs text-primary animate-pulse">
                               Processing...
                             </span>
                           )}
                         </div>
+
                         <p className="text-xs text-muted-foreground">
                           {stage.result || stage.description}
                         </p>
@@ -388,25 +463,10 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
                   )
                 })}
               </div>
-
-              {/* Progress bar */}
-              <div className="mt-4 pt-3 border-t border-border/50">
-                <div className="flex items-center justify-between text-xs text-muted-foreground mb-2">
-                  <span>Analysis Progress</span>
-                  <span>{Math.round((currentStageIndex / stages.length) * 100)}%</span>
-                </div>
-                <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
-                  <div
-                    className="h-full bg-primary transition-all duration-500 ease-out rounded-full"
-                    style={{ width: `${(currentStageIndex / stages.length) * 100}%` }}
-                  />
-                </div>
-              </div>
             </CardContent>
           </Card>
         )}
 
-        {/* Analyze Button */}
         <Button
           size="lg"
           className="w-full h-12 text-base font-medium"
@@ -427,7 +487,6 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
         </Button>
       </div>
 
-      {/* Right Side - Document Preview */}
       <div className="lg:col-span-1">
         {uploadedFile ? (
           <DocumentPreview
@@ -442,9 +501,11 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
               <div className="flex h-16 w-16 items-center justify-center rounded-full bg-muted mb-4">
                 <FileText className="h-8 w-8 text-muted-foreground" />
               </div>
+
               <p className="text-sm font-medium text-muted-foreground mb-1">
                 No document uploaded
               </p>
+
               <p className="text-xs text-muted-foreground">
                 Upload an ESG report to see preview
               </p>
