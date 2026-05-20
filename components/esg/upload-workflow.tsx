@@ -51,7 +51,7 @@ interface FoundReport {
 }
 
 const initialStages: WorkflowStage[] = [
-  { id: "reading", label: "Reading document", description: "Analyzing PDF structure", status: "pending", icon: FileText },
+  { id: "reading", label: "Reading document", description: "Preparing source for review", status: "pending", icon: FileText },
   { id: "extracting", label: "Extracting ESG disclosures", description: "Identifying sustainability statements", status: "pending", icon: ScanSearch },
   { id: "detecting", label: "Detecting framework alignment", description: "Mapping to ESG frameworks", status: "pending", icon: GitBranch },
   { id: "identifying", label: "Identifying disclosure gaps", description: "Finding missing requirements", status: "pending", icon: AlertTriangle },
@@ -123,7 +123,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
   }
 
   const stageResults = [
-    `Prepared ${estimatedPages || "uploaded"} pages for review`,
+    uploadedFile ? `Prepared ${estimatedPages || "uploaded"} pages for review` : "Official report source prepared",
     "Disclosure extraction workflow prepared",
     "Selected frameworks prepared for evaluation",
     "Disclosure completeness review prepared",
@@ -174,6 +174,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
           result: idx <= currentStageIndex ? stageResults[idx] : undefined,
         }))
       )
+
       setCurrentStageIndex((prev) => prev + 1)
     }, 800)
 
@@ -195,9 +196,8 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
     if (!uploadedFile && !company.trim()) return
 
     setSearchError("")
-    setFoundReport(null)
 
-    if (!uploadedFile && company.trim()) {
+    if (!uploadedFile && company.trim() && !foundReport) {
       setIsProcessing(true)
       setCurrentStageIndex(-1)
 
@@ -241,6 +241,21 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
     setStages(initialStages)
   }
 
+  const handleClearReport = () => {
+    setFoundReport(null)
+    setDetectedDocumentType(undefined)
+    setEstimatedPages(undefined)
+    setSearchError("")
+    setIsProcessing(false)
+    setCurrentStageIndex(-1)
+  }
+
+  const buttonLabel = uploadedFile
+    ? "Analyze Uploaded Report"
+    : foundReport
+      ? "Analyze Found Report"
+      : "Find Official Report"
+
   return (
     <div className="grid gap-6 lg:grid-cols-3">
       <div className="lg:col-span-2 space-y-6">
@@ -258,7 +273,11 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
               <Input
                 placeholder="Enter company name, e.g., Microsoft, Apple, Unilever"
                 value={company}
-                onChange={(e) => setCompany(e.target.value)}
+                onChange={(e) => {
+                  setCompany(e.target.value)
+                  setFoundReport(null)
+                  setSearchError("")
+                }}
                 className="pl-10 h-11"
                 disabled={isProcessing}
               />
@@ -266,21 +285,30 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
 
             {foundReport && (
               <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm">
-                <p className="font-medium text-emerald-950">Official report found</p>
-                <p className="mt-1 text-emerald-900">{foundReport.title}</p>
-                <p className="mt-1 text-xs text-emerald-800">
-                  Confidence: {foundReport.sourceConfidence || "Not rated"} • Year:{" "}
-                  {foundReport.year || "Not detected"} • Source:{" "}
-                  {foundReport.sourceType || "Report source"}
-                </p>
-                <a
-                  href={foundReport.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-emerald-950 underline"
-                >
-                  View source report <ExternalLink className="h-3 w-3" />
-                </a>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-medium text-emerald-950">Official report found</p>
+                    <p className="mt-1 text-emerald-900">{foundReport.title}</p>
+                    <p className="mt-1 text-xs text-emerald-800">
+                      Confidence: {foundReport.sourceConfidence || "Not rated"} • Year:{" "}
+                      {foundReport.year || "Not detected"} • Source:{" "}
+                      {foundReport.sourceType || "Report source"}
+                    </p>
+
+                    <a
+                      href={foundReport.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-emerald-950 underline"
+                    >
+                      View source report <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+
+                  <Button variant="ghost" size="icon" onClick={handleClearReport}>
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
               </div>
             )}
 
@@ -409,7 +437,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
                 <div>
                   <CardTitle className="text-lg">AI Analysis in Progress</CardTitle>
                   <p className="text-sm text-muted-foreground">
-                    Processing uploaded ESG report...
+                    Processing ESG disclosure workflow...
                   </p>
                 </div>
               </div>
@@ -489,12 +517,12 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
           {isProcessing ? (
             <>
               <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-              Searching...
+              Working...
             </>
           ) : (
             <>
               <Sparkles className="mr-2 h-5 w-5" />
-              Analyze Report
+              {buttonLabel}
             </>
           )}
         </Button>
@@ -508,6 +536,35 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
             detectedType={detectedDocumentType}
             estimatedPages={estimatedPages}
           />
+        ) : foundReport ? (
+          <Card className="border-emerald-200 bg-emerald-50 h-full min-h-[400px]">
+            <CardContent className="flex flex-col justify-center h-full p-6">
+              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100">
+                <FileText className="h-7 w-7 text-emerald-700" />
+              </div>
+
+              <p className="text-sm font-semibold text-emerald-950">
+                Report ready for analysis
+              </p>
+
+              <p className="mt-2 text-sm text-emerald-900">
+                {foundReport.title}
+              </p>
+
+              <p className="mt-2 text-xs text-emerald-800">
+                This report was found using live web search and ranked against ESG report relevance signals.
+              </p>
+
+              <a
+                href={foundReport.url}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-emerald-950 underline"
+              >
+                Open source report <ExternalLink className="h-3 w-3" />
+              </a>
+            </CardContent>
+          </Card>
         ) : (
           <Card className="border-border/50 border-dashed h-full min-h-[400px]">
             <CardContent className="flex flex-col items-center justify-center h-full text-center p-6">
@@ -516,11 +573,11 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
               </div>
 
               <p className="text-sm font-medium text-muted-foreground mb-1">
-                No document uploaded
+                No document selected
               </p>
 
               <p className="text-xs text-muted-foreground">
-                Upload an ESG report to see preview
+                Search a company or upload an ESG report.
               </p>
             </CardContent>
           </Card>
