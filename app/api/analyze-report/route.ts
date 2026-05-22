@@ -1,161 +1,194 @@
 import { NextResponse } from "next/server"
+import { analyzeDisclosureText } from "@/lib/esg/scoring"
+import { validateSourceUrl, type SourceValidation } from "@/lib/esg/source-validation"
+
+export const runtime = "nodejs"
 
 const pdfParse = require("pdf-parse")
 
-const TOPICS = [
-  {
-    topic: "Scope 1 emissions",
-    keywords: ["scope 1", "scope one"],
-  },
-  {
-    topic: "Scope 2 emissions",
-    keywords: ["scope 2", "scope two"],
-  },
-  {
-    topic: "Scope 3 emissions",
-    keywords: ["scope 3", "scope three", "value chain emissions"],
-  },
-  {
-    topic: "Net zero target",
-    keywords: ["net zero", "net-zero", "carbon neutral"],
-  },
-  {
-    topic: "TCFD disclosure",
-    keywords: ["tcfd", "task force on climate-related financial disclosures"],
-  },
-  {
-    topic: "Climate scenario analysis",
-    keywords: ["scenario analysis", "1.5°c", "2°c", "climate scenario"],
-  },
-  {
-    topic: "Transition plan",
-    keywords: ["transition plan", "decarbonization roadmap"],
-  },
-  {
-    topic: "SBTi target",
-    keywords: ["sbti", "science based targets"],
-  },
-  {
-    topic: "TNFD / biodiversity",
-    keywords: ["tnfd", "biodiversity", "nature-related"],
-  },
-]
-
-const NEGATIVE_TERMS = [
-  "withdraw",
-  "withdrawn",
-  "abandoned",
-  "paused",
-  "not aligned",
-  "not currently",
-  "no longer",
-]
-
-const FUTURE_TERMS = [
-  "plan to",
-  "intend to",
-  "aim to",
-  "working toward",
-  "exploring",
-  "evaluating",
-]
-
-function classify(snippet: string) {
-  const lower = snippet.toLowerCase()
-
-  if (NEGATIVE_TERMS.some((term) => lower.includes(term))) {
-    return "Negative / withdrawn"
-  }
-
-  if (FUTURE_TERMS.some((term) => lower.includes(term))) {
-    return "Future intent"
-  }
-
-  const hasNumbers = /\d/.test(snippet)
-
-  if (hasNumbers) return "Partial"
-
-  return "Mentioned only"
+function stripHtml(html: string) {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim()
 }
 
-function extractSnippet(text: string, keywords: string[]) {
-  const lower = text.toLowerCase()
-
-  for (const keyword of keywords) {
-    const index = lower.indexOf(keyword.toLowerCase())
-
-    if (index !== -1) {
-      const start = Math.max(0, index - 300)
-      const end = Math.min(text.length, index + 700)
-
-      return text.slice(start, end).replace(/\s+/g, " ").trim()
-    }
-  }
-
-  return ""
+function sourceNote(validation: SourceValidation) {
+  return validation.warnings[0] || `Source validated as ${validation.sourceType}.`
 }
 
-async function analyzePdf(reportUrl: string) {
-  const response = await fetch(reportUrl)
-
-  if (!response.ok) {
-    throw new Error(`Failed to download PDF`)
-  }
-
-  const arrayBuffer = await response.arrayBuffer()
-  const buffer = Buffer.from(arrayBuffer)
-
+async function extractPdfFromBuffer(buffer: Buffer) {
   const parsed = await pdfParse(buffer)
 
-  const text = parsed.text || ""
-
-  const findings = TOPICS.map((item) => {
-    const snippet = extractSnippet(text, item.keywords)
-
-    if (!snippet) {
-      return {
-        topic: item.topic,
-        status: "Not found",
-        evidence: "No relevant evidence found.",
-        confidence: 60,
-      }
-    }
-
-    return {
-      topic: item.topic,
-      status: classify(snippet),
-      evidence: snippet,
-      confidence: 82,
-    }
-  })
-
   return {
-    pages: parsed.numpages,
-    textLength: text.length,
-    findings,
+    text: parsed.text || "",
+    pages: parsed.numpages || 0,
   }
 }
 
-export async function GET(request: Request) {
-  try {
-    const { searchParams } = new URL(request.url)
+async function extractFromUrl(reportUrl: string, companyName?: string, sourceTitle = "Official report") {
+  const validation = validateSourceUrl(reportUrl, {
+    sourceName: sourceTitle,
+    purpose: "company_report",
+    companyName,
+  })
 
-    const reportUrl = searchParams.get("reportUrl")
+  if (validation.sourceAuthority === "rejected") {
+    throw new Error(validation.warnings[0] || "Rejected source. Use an official company report, filing, or regulator source.")
+  }
 
-    if (!reportUrl) {
-      return NextResponse.json(
-        { error: "Missing reportUrl" },
-        { status: 400 }
-      )
+  const response = await fetch(reportUrl, {
+    headers: {
+      "User-Agent": "ESG Disclosure Evidence Dashboard",
+    },
+  })
+
+  if (!response.ok) {
+    throw new Error(`Failed to download source: ${response.status}`)
+  }
+
+  const contentType = response.headers.get("content-type")?.toLowerCase() || ""
+  const isPdf = contentType.includes("pdf") || reportUrl.toLowerCase().includes(".pdf")
+
+  if (isPdf) {
+    const buffer = Buffer.from(await response.arrayBuffer())
+    const extracted = await extractPdfFromBuffer(buffer)
+
+    return {
+      ...extracted,
+      sourceType: validation.sourceType,
+      sourceNote: sourceNote(validation),
+      sourceValidation: validation,
+    }
+  }
+
+  const html = await response.text()
+
+  return {
+    text: stripHtml(html),
+    pages: 0,
+    sourceType: validation.sourceType,
+    sourceNote: sourceNote(validation),
+    sourceValidation: validation,
+  }
+}
+
+async function analyzeGet(request: Request) {
+  const { searchParams } = new URL(request.url)
+  const reportUrl = searchParams.get("reportUrl")
+  const companyName = searchParams.get("company") || undefined
+  const sourceTitle = searchParams.get("title") || "Official report"
+
+  if (!reportUrl) {
+    return NextResponse.json({ error: "Missing reportUrl" }, { status: 400 })
+  }
+
+  const extracted = await extractFromUrl(reportUrl, companyName, sourceTitle)
+  const analysis = analyzeDisclosureText({
+    text: extracted.text,
+    sourceTitle,
+    sourceUrl: reportUrl,
+    sourceType: extracted.sourceType,
+    companyName,
+    pages: extracted.pages,
+  })
+
+  return NextResponse.json({
+    success: true,
+    reportUrl,
+    sourceNote: extracted.sourceNote,
+    sourceValidation: extracted.sourceValidation,
+    analysis,
+  })
+}
+
+async function analyzePost(request: Request) {
+  const contentType = request.headers.get("content-type") || ""
+
+  if (contentType.includes("multipart/form-data")) {
+    const formData = await request.formData()
+    const file = formData.get("file")
+    const companyName = typeof formData.get("company") === "string" ? String(formData.get("company")) : undefined
+
+    if (!(file instanceof File)) {
+      return NextResponse.json({ error: "Missing uploaded PDF file" }, { status: 400 })
     }
 
-    const analysis = await analyzePdf(reportUrl)
+    const buffer = Buffer.from(await file.arrayBuffer())
+    const extracted = await extractPdfFromBuffer(buffer)
+    const analysis = analyzeDisclosureText({
+      text: extracted.text,
+      sourceTitle: file.name,
+      sourceType: "Uploaded PDF report",
+      companyName,
+      pages: extracted.pages,
+    })
+
+    return NextResponse.json({ success: true, analysis })
+  }
+
+  const body = await request.json()
+  const reportUrl = typeof body.reportUrl === "string" ? body.reportUrl : ""
+  const sourceText = typeof body.text === "string" ? body.text : ""
+  const companyName = typeof body.company === "string" ? body.company : undefined
+  const sourceTitle = typeof body.title === "string" ? body.title : "Official report"
+
+  if (reportUrl) {
+    const extracted = await extractFromUrl(reportUrl, companyName, sourceTitle)
+    const analysis = analyzeDisclosureText({
+      text: extracted.text,
+      sourceTitle,
+      sourceUrl: reportUrl,
+      sourceType: extracted.sourceType,
+      companyName,
+      pages: extracted.pages,
+    })
 
     return NextResponse.json({
       success: true,
       reportUrl,
-      ...analysis,
+      sourceNote: extracted.sourceNote,
+      sourceValidation: extracted.sourceValidation,
+      analysis,
     })
+  }
+
+  if (sourceText.trim()) {
+    const analysis = analyzeDisclosureText({
+      text: sourceText,
+      sourceTitle: sourceTitle || "Pasted report text",
+      sourceType: "Provided report text",
+      companyName,
+      pages: 0,
+    })
+
+    return NextResponse.json({ success: true, analysis })
+  }
+
+  return NextResponse.json({ error: "Missing reportUrl, text, or uploaded file" }, { status: 400 })
+}
+
+export async function GET(request: Request) {
+  try {
+    return await analyzeGet(request)
+  } catch (error) {
+    return NextResponse.json(
+      {
+        error: "Analysis failed",
+        details: error instanceof Error ? error.message : String(error),
+      },
+      { status: 500 }
+    )
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    return await analyzePost(request)
   } catch (error) {
     return NextResponse.json(
       {

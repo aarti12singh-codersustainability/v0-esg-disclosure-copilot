@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ComponentType } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   Search,
@@ -12,12 +12,12 @@ import {
   Lightbulb,
   CheckCircle2,
   Loader2,
-  Clock,
   FileCheck,
   ListChecks,
   Brain,
   Timer,
 } from "lucide-react"
+import type { EsgAnalysis } from "@/lib/esg/scoring"
 
 interface WorkflowStep {
   id: string
@@ -25,12 +25,13 @@ interface WorkflowStep {
   description: string
   status: "pending" | "processing" | "complete"
   confidence?: number
-  icon: React.ComponentType<{ className?: string }>
+  icon: ComponentType<{ className?: string }>
 }
 
 interface AIWorkflowSectionProps {
   isAnalyzing?: boolean
   isComplete?: boolean
+  analysis?: EsgAnalysis
 }
 
 const initialSteps: WorkflowStep[] = [
@@ -43,21 +44,33 @@ const initialSteps: WorkflowStep[] = [
   { id: "recommendations", label: "Recommendation Generation", description: "Generating actionable insights", status: "pending", icon: Lightbulb },
 ]
 
-const completedSteps: WorkflowStep[] = [
-  { id: "discovery", label: "Report Discovery", description: "Found 3 ESG documents", status: "complete", confidence: 98, icon: Search },
-  { id: "extraction", label: "PDF Extraction", description: "Extracted 156 pages", status: "complete", confidence: 99, icon: FileText },
-  { id: "detection", label: "ESG Disclosure Detection", description: "Identified 847 statements", status: "complete", confidence: 94, icon: ScanSearch },
-  { id: "mapping", label: "Framework Mapping", description: "Mapped to 140 requirements", status: "complete", confidence: 92, icon: GitBranch },
-  { id: "scoring", label: "Readiness Scoring", description: "Scored 5 frameworks", status: "complete", confidence: 96, icon: BarChart3 },
-  { id: "gaps", label: "Gap Analysis", description: "Found 23 disclosure gaps", status: "complete", confidence: 91, icon: AlertTriangle },
-  { id: "recommendations", label: "Recommendation Generation", description: "Generated 18 actions", status: "complete", confidence: 89, icon: Lightbulb },
-]
+function completedStepsFromAnalysis(analysis?: EsgAnalysis): WorkflowStep[] {
+  const summary = analysis?.summary
+  const pages = analysis?.pages ? `${analysis.pages} pages` : "report text"
+  const textLength = analysis?.textLength ? `${analysis.textLength.toLocaleString()} characters` : "source text"
 
-export function AIWorkflowSection({ isAnalyzing = false, isComplete = true }: AIWorkflowSectionProps) {
-  const [steps, setSteps] = useState<WorkflowStep[]>(isComplete ? completedSteps : initialSteps)
+  return [
+    { id: "discovery", label: "Report Discovery", description: analysis?.sourceUrl ? "Official source URL analyzed" : "Uploaded report analyzed", status: "complete", confidence: summary?.averageConfidence, icon: Search },
+    { id: "extraction", label: "PDF Extraction", description: `Extracted ${pages} and ${textLength}`, status: "complete", confidence: summary?.averageConfidence, icon: FileText },
+    { id: "detection", label: "ESG Disclosure Detection", description: `Checked ${summary?.totalChecks || 0} Climate and Nature rows`, status: "complete", confidence: summary?.averageConfidence, icon: ScanSearch },
+    { id: "mapping", label: "Framework Mapping", description: `Mapped evidence across ${analysis?.frameworkScores.length || 0} framework views`, status: "complete", confidence: summary?.averageConfidence, icon: GitBranch },
+    { id: "scoring", label: "Readiness Scoring", description: `Calculated ${summary?.earnedPoints || 0}/${summary?.possiblePoints || 0} evidence points`, status: "complete", confidence: summary?.averageConfidence, icon: BarChart3 },
+    { id: "gaps", label: "Gap Analysis", description: `Found ${summary?.gapCount || 0} missing, weak, or partial checks`, status: "complete", confidence: summary?.averageConfidence, icon: AlertTriangle },
+    { id: "recommendations", label: "Recommendation Generation", description: `Generated ${summary?.recommendationCount || 0} gap-based recommendations`, status: "complete", confidence: summary?.averageConfidence, icon: Lightbulb },
+  ]
+}
+
+export function AIWorkflowSection({ isAnalyzing = false, isComplete = true, analysis }: AIWorkflowSectionProps) {
+  const [steps, setSteps] = useState<WorkflowStep[]>(isComplete ? completedStepsFromAnalysis(analysis) : initialSteps)
   const [currentStepIndex, setCurrentStepIndex] = useState(isComplete ? 7 : -1)
 
-  // Simulate workflow progression when analyzing
+  useEffect(() => {
+    if (isComplete) {
+      setSteps(completedStepsFromAnalysis(analysis))
+      setCurrentStepIndex(7)
+    }
+  }, [analysis, isComplete])
+
   useEffect(() => {
     if (isAnalyzing && !isComplete) {
       setSteps(initialSteps)
@@ -77,9 +90,10 @@ export function AIWorkflowSection({ isAnalyzing = false, isComplete = true }: AI
     }
   }, [isAnalyzing, isComplete])
 
-  // Update step statuses based on current index
   useEffect(() => {
     if (!isComplete) {
+      const completedSteps = completedStepsFromAnalysis(analysis)
+
       setSteps((prev) =>
         prev.map((step, index) => ({
           ...step,
@@ -94,13 +108,13 @@ export function AIWorkflowSection({ isAnalyzing = false, isComplete = true }: AI
         }))
       )
     }
-  }, [currentStepIndex, isComplete])
+  }, [analysis, currentStepIndex, isComplete])
 
   const metrics = {
-    documentsAnalyzed: 3,
-    frameworksChecked: 140,
-    aiConfidence: 94,
-    timeSaved: 12.5,
+    documentsAnalyzed: analysis ? 1 : 0,
+    frameworksChecked: analysis?.summary.totalChecks || 0,
+    aiConfidence: analysis?.summary.averageConfidence || 0,
+    timeSaved: "N/A",
   }
 
   return (
@@ -127,12 +141,9 @@ export function AIWorkflowSection({ isAnalyzing = false, isComplete = true }: AI
         </div>
       </CardHeader>
       <CardContent className="space-y-6">
-        {/* Workflow Pipeline */}
         <div className="relative">
-          {/* Connection line */}
           <div className="absolute left-[19px] top-6 bottom-6 w-0.5 bg-border" />
           
-          {/* Progress overlay */}
           <div 
             className="absolute left-[19px] top-6 w-0.5 bg-primary transition-all duration-500 ease-out"
             style={{ 
@@ -143,7 +154,7 @@ export function AIWorkflowSection({ isAnalyzing = false, isComplete = true }: AI
           />
 
           <div className="relative space-y-1">
-            {steps.map((step, index) => {
+            {steps.map((step) => {
               const Icon = step.icon
               const isProcessing = step.status === "processing"
               const isCompleted = step.status === "complete"
@@ -155,7 +166,6 @@ export function AIWorkflowSection({ isAnalyzing = false, isComplete = true }: AI
                     isProcessing ? "bg-primary/5" : ""
                   }`}
                 >
-                  {/* Status Icon */}
                   <div
                     className={`relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 transition-all duration-300 ${
                       isCompleted
@@ -174,7 +184,6 @@ export function AIWorkflowSection({ isAnalyzing = false, isComplete = true }: AI
                     )}
                   </div>
 
-                  {/* Content */}
                   <div className="flex-1 min-w-0 pt-1">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
@@ -191,7 +200,7 @@ export function AIWorkflowSection({ isAnalyzing = false, isComplete = true }: AI
                           </span>
                         )}
                       </div>
-                      {isCompleted && step.confidence && (
+                      {isCompleted && step.confidence !== undefined && (
                         <span className="text-xs font-medium text-emerald-600 bg-emerald-500/10 px-2 py-0.5 rounded-full">
                           {step.confidence}% confidence
                         </span>
@@ -205,7 +214,6 @@ export function AIWorkflowSection({ isAnalyzing = false, isComplete = true }: AI
           </div>
         </div>
 
-        {/* Metrics Row */}
         {isComplete && (
           <div className="grid grid-cols-2 gap-3 pt-2 md:grid-cols-4">
             <div className="flex items-center gap-3 rounded-lg border border-border/50 bg-card p-3">
@@ -233,7 +241,7 @@ export function AIWorkflowSection({ isAnalyzing = false, isComplete = true }: AI
                 <Brain className="h-4 w-4 text-emerald-600" />
               </div>
               <div>
-                <p className="text-xs text-muted-foreground">AI Confidence</p>
+                <p className="text-xs text-muted-foreground">Confidence</p>
                 <p className="text-lg font-semibold text-foreground">{metrics.aiConfidence}%</p>
               </div>
             </div>
@@ -244,7 +252,7 @@ export function AIWorkflowSection({ isAnalyzing = false, isComplete = true }: AI
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Hours Saved</p>
-                <p className="text-lg font-semibold text-foreground">{metrics.timeSaved}h</p>
+                <p className="text-lg font-semibold text-foreground">{metrics.timeSaved}</p>
               </div>
             </div>
           </div>

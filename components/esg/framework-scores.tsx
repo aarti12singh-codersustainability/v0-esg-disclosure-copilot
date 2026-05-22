@@ -12,6 +12,8 @@ interface FrameworkScore {
   readiness: "strong" | "partial" | "early" | "limited"
   disclosures: number
   totalRequirements: number
+  earnedPoints?: number
+  possiblePoints?: number
 }
 
 interface FrameworkScoresProps {
@@ -66,9 +68,9 @@ function getScoreTextColor(score: number) {
 }
 
 export function FrameworkScores({ scores }: FrameworkScoresProps) {
-  const averageScore = Math.round(
-    scores.reduce((acc, s) => acc + s.score, 0) / scores.length
-  )
+  const totalEarnedPoints = scores.reduce((acc, s) => acc + (s.earnedPoints ?? s.disclosures * 3), 0)
+  const totalPossiblePoints = scores.reduce((acc, s) => acc + (s.possiblePoints ?? s.totalRequirements * 3), 0)
+  const overallScore = totalPossiblePoints > 0 ? Math.round((totalEarnedPoints / totalPossiblePoints) * 100) : 0
 
   const strongCount = scores.filter(s => s.readiness === "strong").length
   const totalDisclosures = scores.reduce((acc, s) => acc + s.disclosures, 0)
@@ -86,19 +88,18 @@ export function FrameworkScores({ scores }: FrameworkScoresProps) {
           </div>
           <div className="flex items-center gap-6">
             <div className="text-center">
-              <p className={cn("text-3xl font-bold", getScoreTextColor(averageScore))}>{averageScore}%</p>
+              <p className={cn("text-3xl font-bold", getScoreTextColor(overallScore))}>{overallScore}%</p>
               <p className="text-xs text-muted-foreground">Overall Readiness</p>
             </div>
             <div className="h-12 w-px bg-border" />
             <div className="text-center">
               <p className="text-2xl font-bold text-foreground">{totalDisclosures}/{totalRequirements}</p>
-              <p className="text-xs text-muted-foreground">Requirements Met</p>
+              <p className="text-xs text-muted-foreground">Strong Matches</p>
             </div>
           </div>
         </div>
       </CardHeader>
       <CardContent>
-        {/* Summary Stats */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
           <div className="flex items-center gap-3 p-3 rounded-lg bg-green-500/5 border border-green-500/10">
             <div className="flex h-10 w-10 items-center justify-center rounded-full bg-green-500/10">
@@ -138,7 +139,6 @@ export function FrameworkScores({ scores }: FrameworkScoresProps) {
           </div>
         </div>
 
-        {/* Framework Score Cards */}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           {scores.map((framework) => (
             <div
