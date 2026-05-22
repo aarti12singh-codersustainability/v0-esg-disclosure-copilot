@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { rankReportSearchResult, sourceConfidenceLabel } from "@/lib/esg/source-validation"
 
 type TavilyResult = {
   title?: string
@@ -6,19 +7,6 @@ type TavilyResult = {
   content?: string
   score?: number
 }
-
-const BLOCKED_DOMAINS = [
-  "scribd.com",
-  "linkedin.com",
-  "youtube.com",
-  "facebook.com",
-  "instagram.com",
-  "researchgate.net",
-  "slideshare.net",
-  "academia.edu",
-  "medium.com",
-  "glassdoor.com",
-]
 
 function getYear(text: string): number | null {
   const years = text.match(/\b20(2[0-9]|1[8-9])\b/g)
@@ -42,15 +30,11 @@ function companyWords(company: string) {
     .filter((word) => word.length > 2)
 }
 
-function isBlocked(url: string) {
-  const lower = url.toLowerCase()
-  return BLOCKED_DOMAINS.some((domain) => lower.includes(domain))
-}
-
 function scoreResult(result: TavilyResult, company: string) {
   const title = result.title || ""
   const url = result.url || ""
   const content = result.content || ""
+  const sourceRanking = rankReportSearchResult(result, company)
 
   const lowerTitle = title.toLowerCase()
   const lowerUrl = url.toLowerCase()
@@ -76,9 +60,9 @@ function scoreResult(result: TavilyResult, company: string) {
     normalizedContent.includes(companySlug) ||
     words.some((word) => normalizedContent.includes(word))
 
-  let score = 0
+  let score = sourceRanking.scoreAdjustment
 
-  if (isBlocked(url)) score -= 1000
+  if (sourceRanking.validation.sourceAuthority === "rejected") score -= 1000
 
   // Strongly punish results that do not clearly reference the searched company.
   if (!titleHasCompany && !urlHasCompany && !contentHasCompany) {
@@ -139,7 +123,7 @@ export async function GET(request: Request) {
       )
     }
 
-    const query = `"${company}" official sustainability report ESG annual report impact report PDF`
+    const query = `"${company}" official sustainability report ESG annual report impact report PDF site:${company.replace(/\s+/g, "")}.* OR investor relations`
 
     const response = await fetch("https://api.tavily.com/search", {
       method: "POST",
@@ -176,6 +160,8 @@ export async function GET(request: Request) {
         const text = `${result.title || ""} ${result.url || ""} ${result.content || ""}`
         const year = getYear(text)
         const score = scoreResult(result, company)
+        const sourceRanking = rankReportSearchResult(result, company)
+        const sourceValidation = sourceRanking.validation
 
         return {
           title: result.title || "Untitled result",
@@ -183,13 +169,15 @@ export async function GET(request: Request) {
           content: result.content || "",
           year,
           score,
-          sourceType:
-            result.url?.toLowerCase().includes(".pdf") ? "PDF report" : "Web page",
-          sourceConfidence:
-            score >= 150 ? "High" : score >= 80 ? "Medium" : "Low",
+          sourceType: sourceValidation.sourceType,
+          sourceConfidence: sourceConfidenceLabel(sourceValidation.confidence),
+          sourceAuthority: sourceValidation.sourceAuthority,
+          officialSource: sourceValidation.officialSource,
+          sourceWarnings: sourceValidation.warnings,
+          sourceValidation,
         }
       })
-      .filter((result) => result.url && !isBlocked(result.url) && result.score > 0)
+      .filter((result) => result.url && result.sourceAuthority !== "rejected" && result.score > 0)
       .sort((a, b) => b.score - a.score)
 
     const selectedReport = rankedResults[0] || null
@@ -199,7 +187,7 @@ export async function GET(request: Request) {
       company,
       selectedReport,
       results: rankedResults.slice(0, 5),
-      note: "Results are ranked to prioritize exact company matches, official ESG/sustainability/annual/impact reports, PDFs, and recent reporting years.",
+      note: "Results are ranked to prioritize official company sustainability pages, official PDFs, investor relations pages, SEC/regulator filings, and source-authority confidence. Blogs, social platforms, AI summaries, and weak third-party sources are rejected or flagged.",
     })
   } catch (error) {
     return NextResponse.json(
