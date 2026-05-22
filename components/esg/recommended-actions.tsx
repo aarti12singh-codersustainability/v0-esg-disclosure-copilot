@@ -1,6 +1,6 @@
 "use client"
 
-import { ArrowRight, Clock, Target, TrendingUp, Users, FileText, BarChart3 } from "lucide-react"
+import { ArrowRight, Clock, Target, TrendingUp, Users, FileText, BarChart3, Microscope } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -12,7 +12,7 @@ interface Action {
   description: string
   priority: "high" | "medium" | "low"
   effort: "quick-win" | "moderate" | "significant"
-  category: "governance" | "data" | "disclosure" | "strategy"
+  category: "governance" | "data" | "disclosure" | "strategy" | "methodology"
   frameworks: string[]
 }
 
@@ -52,6 +52,8 @@ function getCategoryIcon(category: Action["category"]) {
       return FileText
     case "strategy":
       return Target
+    case "methodology":
+      return Microscope
   }
 }
 
@@ -113,7 +115,7 @@ export function RecommendedActions({ actions }: RecommendedActionsProps) {
                         <Clock className="h-3.5 w-3.5" />
                         {getEffortLabel(action.effort)}
                       </div>
-                      <div className="flex gap-1">
+                      <div className="flex gap-1 flex-wrap">
                         {action.frameworks.map((fw) => (
                           <Badge key={fw} variant="secondary" className="text-xs px-1.5 py-0">
                             {fw}
