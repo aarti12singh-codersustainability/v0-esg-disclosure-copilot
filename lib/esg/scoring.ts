@@ -1,4 +1,12 @@
 import { FRAMEWORK_CHECKS, type FrameworkCheck } from "./framework-checks"
+import {
+  FRAMEWORK_REFERENCE_SOURCES,
+  canSupportStrongEvidence,
+  sourceWarningsFor,
+  sourcesForFrameworks,
+  validateSourceUrl,
+  type SourceValidation,
+} from "./source-validation"
 
 export type EvidenceStatus = "strong" | "partial" | "weak" | "missing" | "false_positive"
 export type GapType = "disclosure gap" | "data gap" | "governance gap" | "methodology gap" | "strategy gap"
@@ -17,6 +25,9 @@ export interface RequirementMatch {
   confidence: number
   evidenceQuote: string
   evidenceLocation: string
+  evidenceSource: SourceValidation
+  requirementSources: SourceValidation[]
+  sourceWarnings: string[]
   gap: string
   recommendation: string
   priority: Priority
@@ -41,9 +52,13 @@ export interface EsgAnalysis {
   sourceUrl?: string
   sourceType: string
   pages: number
+  companyName?: string
   reportYear: number | null
   textLength: number
   generatedAt: string
+  reportSource: SourceValidation
+  frameworkRequirementSources: SourceValidation[]
+  sourceWarnings: string[]
   summary: {
     overallReadinessScore: number
     earnedPoints: number
@@ -406,7 +421,18 @@ function gapFor(check: FrameworkCheck, status: EvidenceStatus, guardrailNotes: s
   return `Evidence for ${check.subTopic} is not complete enough to score as strong.`
 }
 
-function classifyCheck(check: FrameworkCheck, chunks: Chunk[]): RequirementMatch {
+function sourceTraceForCheck(check: FrameworkCheck, reportSource: SourceValidation) {
+  const requirementSources = sourcesForFrameworks(check.frameworksSupported)
+
+  return {
+    evidenceSource: reportSource,
+    requirementSources,
+    sourceWarnings: sourceWarningsFor(reportSource, ...requirementSources),
+  }
+}
+
+function classifyCheck(check: FrameworkCheck, chunks: Chunk[], reportSource: SourceValidation): RequirementMatch {
+  const sourceTrace = sourceTraceForCheck(check, reportSource)
   const candidate = bestCandidate(check, chunks)
 
   if (!candidate) {
@@ -422,15 +448,16 @@ function classifyCheck(check: FrameworkCheck, chunks: Chunk[]): RequirementMatch
       reuseLevel: check.reuseLevel,
       status,
       score: 0,
-      confidence: 82,
+      confidence: Math.max(45, Math.min(82, reportSource.confidence)),
       evidenceQuote: "",
       evidenceLocation: "Not found",
+      ...sourceTrace,
       gap: gapFor(check, status, []),
       recommendation: recommendationFor(check, status, gapType),
       priority: "high",
       gapType,
-      falsePositiveRisk: "low",
-      notes: check.keyDifferenceContext,
+      falsePositiveRisk: sourceTrace.sourceWarnings.length ? "medium" : "low",
+      notes: [check.keyDifferenceContext, ...sourceTrace.sourceWarnings].filter(Boolean).join(" "),
     }
   }
 
@@ -438,6 +465,7 @@ function classifyCheck(check: FrameworkCheck, chunks: Chunk[]): RequirementMatch
   const genericWeak = GENERIC_WEAK_PATTERNS.some((pattern) => pattern.test(quote))
   const falsePositive = candidate.frameworkOnly || (candidate.keywordHits <= 1 && candidate.signalCount <= 1)
   let score: 0 | 1 | 2 | 3 = 1
+  const sourceNotes: string[] = []
 
   if (candidate.signalCount >= 4 && candidate.phraseHits > 0 && !genericWeak) score = 3
   else if (candidate.signalCount >= 2 || candidate.phraseHits > 0) score = 2
@@ -447,12 +475,20 @@ function classifyCheck(check: FrameworkCheck, chunks: Chunk[]): RequirementMatch
   const guarded = applyGuardrails(check, quote, score)
   score = guarded.score
 
+  if (score === 3 && !canSupportStrongEvidence(reportSource)) {
+    score = 2
+    sourceNotes.push("Strong evidence capped because the report source is not verified as an official company report, filing, or regulator source.")
+  }
+
   const status = scoreToStatus(score, falsePositive)
   const finalScore = status === "false_positive" ? 0 : score
   const gapType = gapTypeForCheck(check)
   const confidence = Math.max(
-    35,
-    Math.min(98, 50 + candidate.keywordHits * 4 + candidate.phraseHits * 10 + candidate.signalCount * 5 - (falsePositive ? 35 : 0))
+    25,
+    Math.min(
+      98,
+      50 + candidate.keywordHits * 4 + candidate.phraseHits * 10 + candidate.signalCount * 5 - (falsePositive ? 35 : 0) - (sourceTrace.sourceWarnings.length ? 10 : 0)
+    )
   )
 
   return {
@@ -467,12 +503,13 @@ function classifyCheck(check: FrameworkCheck, chunks: Chunk[]): RequirementMatch
     confidence,
     evidenceQuote: status === "missing" || status === "false_positive" ? "" : quote,
     evidenceLocation: `Section ${candidate.chunk.index + 1}`,
-    gap: gapFor(check, status, guarded.notes),
+    ...sourceTrace,
+    gap: gapFor(check, status, [...guarded.notes, ...sourceNotes]),
     recommendation: recommendationFor(check, status, gapType),
     priority: priorityForScore(finalScore),
     gapType,
-    falsePositiveRisk: falsePositive ? "high" : confidence < 60 ? "medium" : "low",
-    notes: [check.keyDifferenceContext, ...guarded.notes].filter(Boolean).join(" "),
+    falsePositiveRisk: falsePositive ? "high" : confidence < 60 || sourceTrace.sourceWarnings.length ? "medium" : "low",
+    notes: [check.keyDifferenceContext, ...guarded.notes, ...sourceNotes, ...sourceTrace.sourceWarnings].filter(Boolean).join(" "),
   }
 }
 
@@ -514,21 +551,32 @@ export function analyzeDisclosureText(params: {
   sourceTitle?: string
   sourceUrl?: string
   sourceType?: string
+  companyName?: string
   pages?: number
   selectedFrameworkIds?: string[]
 }): EsgAnalysis {
+  const sourceTitle = params.sourceTitle || "Analyzed report"
+  const reportSource = validateSourceUrl(params.sourceUrl, {
+    sourceName: sourceTitle,
+    sourceType: params.sourceType,
+    purpose: "company_report",
+    companyName: params.companyName,
+  })
   const chunks = splitReportText(params.text)
-  const matches = FRAMEWORK_CHECKS.map((check) => classifyCheck(check, chunks))
+  const matches = FRAMEWORK_CHECKS.map((check) => classifyCheck(check, chunks, reportSource))
   const earnedPoints = matches.reduce((sum, match) => sum + match.score, 0)
   const possiblePoints = matches.length * 3
   const frameworkScores = calculateFrameworkScores(matches)
   const gapMatches = matches.filter((match) => match.score < 3)
   const strongMatches = matches.filter((match) => match.score === 3)
-  const lowConfidenceFlags = matches.filter((match) => match.confidence < 60 || match.falsePositiveRisk !== "low")
+  const lowConfidenceFlags = matches.filter(
+    (match) => match.confidence < 60 || match.falsePositiveRisk !== "low" || match.sourceWarnings.length > 0
+  )
   const overallReadinessScore = possiblePoints ? Math.round((earnedPoints / possiblePoints) * 100) : 0
   const averageConfidence = matches.length
     ? Math.round(matches.reduce((sum, match) => sum + match.confidence, 0) / matches.length)
     : 0
+  const sourceWarnings = sourceWarningsFor(reportSource, ...FRAMEWORK_REFERENCE_SOURCES)
 
   const strongestDisclosures = strongMatches
     .slice()
@@ -591,13 +639,17 @@ export function analyzeDisclosureText(params: {
   }))
 
   return {
-    sourceTitle: params.sourceTitle || "Analyzed report",
+    sourceTitle,
     sourceUrl: params.sourceUrl,
-    sourceType: params.sourceType || "Report text",
+    sourceType: reportSource.sourceType,
     pages: params.pages || 0,
+    companyName: params.companyName,
     reportYear: reportYearFromText(params.text),
     textLength: params.text.length,
     generatedAt: new Date().toISOString(),
+    reportSource,
+    frameworkRequirementSources: FRAMEWORK_REFERENCE_SOURCES,
+    sourceWarnings,
     summary: {
       overallReadinessScore,
       earnedPoints,
@@ -622,8 +674,11 @@ export function analyzeDisclosureText(params: {
     lowConfidenceFlags,
     methodologyNotes: [
       "Each Climate and Nature worksheet row is treated as one disclosure check.",
+      "Framework requirement references are tied to cached official framework, regulator, and methodology source records wherever supported.",
+      "Report evidence sources are ranked: official framework/regulator, official company report, investor relations/SEC filing, official methodology, high-quality reference, then low-confidence sources.",
       "Scores are 0 missing, 1 weak/vague, 2 partial, and 3 strong evidence.",
       "Strong evidence requires an extracted quote plus specific detail; framework-name mentions alone cannot score strong.",
+      "Unofficial or unverified sources are flagged for manual review and cannot override official framework guidance.",
       "Recommendations are generated only from missing, weak, partial, false-positive, or low-confidence matches.",
     ],
   }
