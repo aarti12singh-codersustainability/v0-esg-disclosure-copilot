@@ -8,11 +8,16 @@ import { Button } from "@/components/ui/button"
 interface ReportCardProps {
   company: string
   reportTitle: string
-  reportDate: string
-  reportYear: number
-  pages: number
-  fileSize: string
+  reportDate?: string
+  reportYear?: number | null
+  pages?: number | null
+  fileSize?: string
   sourceUrl?: string
+}
+
+function displayValue(value?: string | number | null) {
+  if (value === undefined || value === null || value === "" || value === 0) return "Not available"
+  return value
 }
 
 export function ReportCard({
@@ -41,7 +46,7 @@ export function ReportCard({
             </div>
           </div>
           <Badge variant="secondary" className="font-mono">
-            FY {reportYear}
+            {reportYear ? `FY ${reportYear}` : "Year N/A"}
           </Badge>
         </div>
       </CardHeader>
@@ -59,14 +64,14 @@ export function ReportCard({
           <div className="flex items-center gap-2 text-sm">
             <Calendar className="h-4 w-4 text-muted-foreground" />
             <span className="text-muted-foreground">Published:</span>
-            <span className="font-medium text-foreground">{reportDate}</span>
+            <span className="font-medium text-foreground">{displayValue(reportDate)}</span>
           </div>
         </div>
 
         <div className="flex items-center gap-4 text-sm text-muted-foreground">
-          <span>{pages} pages</span>
-          <span className="text-border">•</span>
-          <span>{fileSize}</span>
+          <span>{displayValue(pages)} pages</span>
+          <span className="text-border">-</span>
+          <span>{displayValue(fileSize)}</span>
         </div>
 
         <div className="flex gap-2 pt-2">
@@ -78,7 +83,7 @@ export function ReportCard({
               </a>
             </Button>
           )}
-          <Button variant="outline" size="sm">
+          <Button variant="outline" size="sm" disabled>
             <Download className="mr-2 h-4 w-4" />
             Download
           </Button>
