@@ -1,31 +1,10 @@
 import { NextResponse } from "next/server"
 import { analyzeDisclosureText } from "@/lib/esg/scoring"
+import { validateSourceUrl, type SourceValidation } from "@/lib/esg/source-validation"
 
 export const runtime = "nodejs"
 
 const pdfParse = require("pdf-parse")
-
-const BLOCKED_SOURCE_DOMAINS = [
-  "linkedin.com",
-  "youtube.com",
-  "facebook.com",
-  "instagram.com",
-  "medium.com",
-  "substack.com",
-  "wikipedia.org",
-  "esgnews.com",
-  "csrwire.com",
-]
-
-const OFFICIAL_SOURCE_HINTS = [
-  "/sustainability",
-  "/esg",
-  "/investor",
-  "/annual-report",
-  "/environment",
-  ".pdf",
-  "sec.gov",
-]
 
 function stripHtml(html: string) {
   return html
@@ -38,35 +17,8 @@ function stripHtml(html: string) {
     .trim()
 }
 
-function validateSourceUrl(reportUrl: string) {
-  try {
-    const parsed = new URL(reportUrl)
-    const lower = `${parsed.hostname}${parsed.pathname}`.toLowerCase()
-
-    if (BLOCKED_SOURCE_DOMAINS.some((domain) => lower.includes(domain))) {
-      return {
-        accepted: false,
-        sourceType: "Rejected third-party source",
-        note: "Blogs, social platforms, videos, and third-party commentary cannot be used as primary evidence.",
-      }
-    }
-
-    const official = OFFICIAL_SOURCE_HINTS.some((hint) => lower.includes(hint))
-
-    return {
-      accepted: true,
-      sourceType: official ? "Official or regulator source" : "Web page source - review provenance",
-      note: official
-        ? "Source passed official-report or regulator-source checks."
-        : "Source was analyzed but should be reviewed because it lacks a strong official-report URL signal.",
-    }
-  } catch {
-    return {
-      accepted: false,
-      sourceType: "Invalid source URL",
-      note: "The report URL could not be parsed.",
-    }
-  }
+function sourceNote(validation: SourceValidation) {
+  return validation.warnings[0] || `Source validated as ${validation.sourceType}.`
 }
 
 async function extractPdfFromBuffer(buffer: Buffer) {
@@ -78,11 +30,15 @@ async function extractPdfFromBuffer(buffer: Buffer) {
   }
 }
 
-async function extractFromUrl(reportUrl: string) {
-  const validation = validateSourceUrl(reportUrl)
+async function extractFromUrl(reportUrl: string, companyName?: string, sourceTitle = "Official report") {
+  const validation = validateSourceUrl(reportUrl, {
+    sourceName: sourceTitle,
+    purpose: "company_report",
+    companyName,
+  })
 
-  if (!validation.accepted) {
-    throw new Error(validation.note)
+  if (validation.sourceAuthority === "rejected") {
+    throw new Error(validation.warnings[0] || "Rejected source. Use an official company report, filing, or regulator source.")
   }
 
   const response = await fetch(reportUrl, {
@@ -105,7 +61,8 @@ async function extractFromUrl(reportUrl: string) {
     return {
       ...extracted,
       sourceType: validation.sourceType,
-      sourceNote: validation.note,
+      sourceNote: sourceNote(validation),
+      sourceValidation: validation,
     }
   }
 
@@ -115,24 +72,28 @@ async function extractFromUrl(reportUrl: string) {
     text: stripHtml(html),
     pages: 0,
     sourceType: validation.sourceType,
-    sourceNote: validation.note,
+    sourceNote: sourceNote(validation),
+    sourceValidation: validation,
   }
 }
 
 async function analyzeGet(request: Request) {
   const { searchParams } = new URL(request.url)
   const reportUrl = searchParams.get("reportUrl")
+  const companyName = searchParams.get("company") || undefined
+  const sourceTitle = searchParams.get("title") || "Official report"
 
   if (!reportUrl) {
     return NextResponse.json({ error: "Missing reportUrl" }, { status: 400 })
   }
 
-  const extracted = await extractFromUrl(reportUrl)
+  const extracted = await extractFromUrl(reportUrl, companyName, sourceTitle)
   const analysis = analyzeDisclosureText({
     text: extracted.text,
-    sourceTitle: searchParams.get("title") || "Official report",
+    sourceTitle,
     sourceUrl: reportUrl,
     sourceType: extracted.sourceType,
+    companyName,
     pages: extracted.pages,
   })
 
@@ -140,6 +101,7 @@ async function analyzeGet(request: Request) {
     success: true,
     reportUrl,
     sourceNote: extracted.sourceNote,
+    sourceValidation: extracted.sourceValidation,
     analysis,
   })
 }
@@ -150,6 +112,7 @@ async function analyzePost(request: Request) {
   if (contentType.includes("multipart/form-data")) {
     const formData = await request.formData()
     const file = formData.get("file")
+    const companyName = typeof formData.get("company") === "string" ? String(formData.get("company")) : undefined
 
     if (!(file instanceof File)) {
       return NextResponse.json({ error: "Missing uploaded PDF file" }, { status: 400 })
@@ -161,6 +124,7 @@ async function analyzePost(request: Request) {
       text: extracted.text,
       sourceTitle: file.name,
       sourceType: "Uploaded PDF report",
+      companyName,
       pages: extracted.pages,
     })
 
@@ -170,14 +134,17 @@ async function analyzePost(request: Request) {
   const body = await request.json()
   const reportUrl = typeof body.reportUrl === "string" ? body.reportUrl : ""
   const sourceText = typeof body.text === "string" ? body.text : ""
+  const companyName = typeof body.company === "string" ? body.company : undefined
+  const sourceTitle = typeof body.title === "string" ? body.title : "Official report"
 
   if (reportUrl) {
-    const extracted = await extractFromUrl(reportUrl)
+    const extracted = await extractFromUrl(reportUrl, companyName, sourceTitle)
     const analysis = analyzeDisclosureText({
       text: extracted.text,
-      sourceTitle: body.title || "Official report",
+      sourceTitle,
       sourceUrl: reportUrl,
       sourceType: extracted.sourceType,
+      companyName,
       pages: extracted.pages,
     })
 
@@ -185,6 +152,7 @@ async function analyzePost(request: Request) {
       success: true,
       reportUrl,
       sourceNote: extracted.sourceNote,
+      sourceValidation: extracted.sourceValidation,
       analysis,
     })
   }
@@ -192,8 +160,9 @@ async function analyzePost(request: Request) {
   if (sourceText.trim()) {
     const analysis = analyzeDisclosureText({
       text: sourceText,
-      sourceTitle: body.title || "Pasted report text",
+      sourceTitle: sourceTitle || "Pasted report text",
       sourceType: "Provided report text",
+      companyName,
       pages: 0,
     })
 
