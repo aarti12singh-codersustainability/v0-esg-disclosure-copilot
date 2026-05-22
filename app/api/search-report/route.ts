@@ -123,7 +123,7 @@ export async function GET(request: Request) {
       )
     }
 
-    const query = `"${company}" official sustainability report ESG annual report impact report PDF site:${company.replace(/\s+/g, "")}.* OR investor relations`
+    const query = `"${company}" official company sustainability report ESG annual report impact report PDF investor relations`
 
     const response = await fetch("https://api.tavily.com/search", {
       method: "POST",
