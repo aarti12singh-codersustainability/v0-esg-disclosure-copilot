@@ -117,6 +117,7 @@ export default function ESGDashboard() {
   const analysis = analysisResult?.analysis
   const companyName = analysisResult?.company || "Not available"
   const evidenceItems = analysis ? evidenceItemsFromAnalysis(analysis) : []
+  const sourceWarnings = analysis?.sourceWarnings || []
 
   return (
     <div className="min-h-screen bg-background">
@@ -171,6 +172,22 @@ export default function ESGDashboard() {
                 onExportExcel={handleExportExcel}
               />
             </div>
+
+            {sourceWarnings.length > 0 && (
+              <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 p-4 text-sm text-amber-800">
+                <p className="font-medium text-foreground">Source validation needs review</p>
+                <p className="mt-1 text-muted-foreground">
+                  {analysis.reportSource.sourceType} - authority rank {analysis.reportSource.rank} - confidence {analysis.reportSource.confidence}%
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {sourceWarnings.slice(0, 4).map((warning) => (
+                    <span key={warning} className="rounded-md border border-amber-500/20 bg-background/60 px-2 py-1 text-xs">
+                      {warning}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Framework Scores */}
             <FrameworkScores scores={analysis.frameworkScores} />
