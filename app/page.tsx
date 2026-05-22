@@ -12,72 +12,9 @@ import { StrongestDisclosures, MissingGaps } from "@/components/esg/disclosures-
 import { RecommendedActions } from "@/components/esg/recommended-actions"
 import { ExportButtons } from "@/components/esg/export-buttons"
 import { RequirementLibrary } from "@/components/esg/requirement-library"
+import type { EsgAnalysis, RequirementMatch } from "@/lib/esg/scoring"
 
-// Mock data for demonstration - using exact scores from requirements
-const mockFrameworkScores = [
-  { id: "tcfd", name: "TCFD", score: 78, readiness: "strong" as const, disclosures: 9, totalRequirements: 11 },
-  { id: "issb-s2", name: "ISSB S2", score: 64, readiness: "partial" as const, disclosures: 12, totalRequirements: 18 },
-  { id: "cdp", name: "CDP Climate", score: 71, readiness: "strong" as const, disclosures: 39, totalRequirements: 55 },
-  { id: "esrs-e1", name: "ESRS E1", score: 48, readiness: "early" as const, disclosures: 19, totalRequirements: 40 },
-  { id: "tnfd", name: "TNFD", score: 26, readiness: "limited" as const, disclosures: 4, totalRequirements: 16 },
-]
-
-const mockEvidenceItems = [
-  { id: "1", framework: "TCFD", requirement: "Governance: Board oversight of climate risks", status: "met" as const, evidence: "Board ESG Committee oversees climate strategy quarterly with documented minutes", pageRef: "12", gap: undefined, recommendedFix: undefined },
-  { id: "2", framework: "TCFD", requirement: "Strategy: Climate scenarios analysis", status: "partial" as const, evidence: "2°C scenario analyzed with financial impacts", pageRef: "34", gap: "1.5°C scenario not included", recommendedFix: "Add IEA Net Zero 2050 scenario analysis" },
-  { id: "3", framework: "ISSB S2", requirement: "Scope 3 emissions disclosure", status: "missing" as const, evidence: undefined, pageRef: undefined, gap: "No Scope 3 categories quantified", recommendedFix: "Implement Scope 3 calculation methodology starting with Category 1 & 11" },
-  { id: "4", framework: "CDP", requirement: "Science-based targets commitment", status: "met" as const, evidence: "SBTi validated near-term targets for 2030 aligned with 1.5°C", pageRef: "8", gap: undefined, recommendedFix: undefined },
-  { id: "5", framework: "ESRS E1", requirement: "Climate transition plan", status: "partial" as const, evidence: "High-level net-zero roadmap published", pageRef: "45", gap: "Missing detailed milestones and CapEx allocation", recommendedFix: "Develop granular transition plan with interim targets and capital allocation" },
-  { id: "6", framework: "TNFD", requirement: "Nature-related dependencies mapping", status: "missing" as const, evidence: undefined, pageRef: undefined, gap: "No systematic assessment of ecosystem dependencies", recommendedFix: "Conduct LEAP analysis across priority operating locations" },
-  { id: "7", framework: "TCFD", requirement: "Physical risk assessment", status: "met" as const, evidence: "Asset-level chronic and acute physical risk analysis completed", pageRef: "52", gap: undefined, recommendedFix: undefined },
-  { id: "8", framework: "ISSB S2", requirement: "Internal carbon pricing mechanism", status: "met" as const, evidence: "$85/tCO2e shadow price applied to investment decisions", pageRef: "28", gap: undefined, recommendedFix: undefined },
-  { id: "9", framework: "ESRS E1", requirement: "GHG reduction targets", status: "met" as const, evidence: "42% reduction target by 2030 from 2019 baseline", pageRef: "22", gap: undefined, recommendedFix: undefined },
-  { id: "10", framework: "TNFD", requirement: "Nature-related risks disclosure", status: "partial" as const, evidence: "Water stress mentioned in risk factors", pageRef: "67", gap: "No biodiversity or land-use change assessment", recommendedFix: "Expand to cover full range of nature-related risks per TNFD guidance" },
-]
-
-const mockStrongestDisclosures = [
-  { id: "1", title: "Comprehensive Scope 1 & 2 Emissions Reporting", description: "Detailed GHG inventory with third-party verification, including breakdown by region and business unit with year-over-year trend analysis.", framework: "CDP", confidence: 95, pageRef: "24-28" },
-  { id: "2", title: "Board-Level Climate Governance", description: "Clear documentation of ESG Committee structure, meeting frequency, and decision-making authority for climate-related matters.", framework: "TCFD", confidence: 92, pageRef: "12-15" },
-  { id: "3", title: "Science-Based Targets Initiative Alignment", description: "Validated near-term and long-term targets aligned with 1.5°C pathway, with clear interim milestones and progress tracking.", framework: "ISSB S2", confidence: 88, pageRef: "8-10" },
-  { id: "4", title: "Physical Risk Assessment Methodology", description: "Robust asset-level analysis of chronic and acute physical risks using multiple climate scenarios.", framework: "TCFD", confidence: 85, pageRef: "52-58" },
-]
-
-const mockMissingGaps = [
-  { id: "1", title: "Scope 3 Category 11 Emissions", description: "Use of sold products emissions not quantified - critical for understanding full value chain impact.", framework: "ISSB S2", impact: "high" as const, suggestion: "Implement product lifecycle assessment methodology and engage with customers for usage data." },
-  { id: "2", title: "Nature-Related Dependencies Mapping", description: "No systematic assessment of dependencies on ecosystem services across operations.", framework: "TNFD", impact: "high" as const, suggestion: "Conduct LEAP (Locate, Evaluate, Assess, Prepare) analysis starting with priority locations." },
-  { id: "3", title: "Just Transition Considerations", description: "Limited disclosure on workforce implications of climate transition strategy.", framework: "ESRS E1", impact: "medium" as const, suggestion: "Develop and disclose just transition framework including reskilling programs and stakeholder engagement." },
-  { id: "4", title: "1.5°C Scenario Analysis", description: "Climate scenario analysis limited to 2°C pathway, missing alignment with Paris Agreement ambition.", framework: "TCFD", impact: "medium" as const, suggestion: "Extend scenario analysis to include IEA Net Zero 2050 and NGFS orderly transition scenarios." },
-]
-
-// AI Evidence Extraction data
-const mockExtractions = [
-  { id: "1", title: "Climate Governance", status: "met" as const, evidence: "Board ESG Committee oversees climate strategy quarterly with documented governance structure and decision-making authority.", pageRef: "12-15", confidence: 94, frameworks: ["TCFD", "ISSB S2"] },
-  { id: "2", title: "Scope 1-2 Emissions", status: "met" as const, evidence: "Comprehensive GHG inventory with third-party verification covering all operational boundaries. Scope 1: 125,000 tCO2e, Scope 2: 89,000 tCO2e.", pageRef: "24-28", confidence: 97, frameworks: ["CDP", "ISSB S2", "ESRS E1"] },
-  { id: "3", title: "Climate Targets", status: "met" as const, evidence: "SBTi validated near-term targets: 42% reduction by 2030 from 2019 baseline, aligned with 1.5C pathway.", pageRef: "8-10", confidence: 92, frameworks: ["CDP", "TCFD", "ISSB S2"] },
-  { id: "4", title: "Scenario Analysis", status: "partial" as const, evidence: "2C scenario analysis completed with financial impact quantification. Physical and transition risks assessed.", pageRef: "34-42", confidence: 78, frameworks: ["TCFD", "ISSB S2"] },
-  { id: "5", title: "Transition Plan", status: "partial" as const, evidence: "High-level net-zero roadmap with 2050 commitment. General milestones outlined without granular capital allocation.", pageRef: "45-48", confidence: 72, frameworks: ["ESRS E1", "TCFD"] },
-  { id: "6", title: "Climate Risks", status: "met" as const, evidence: "Asset-level physical risk mapping across all facilities. Chronic and acute risks quantified with financial materiality assessment.", pageRef: "52-58", confidence: 89, frameworks: ["TCFD", "ISSB S2"] },
-  { id: "7", title: "Supplier Engagement", status: "partial" as const, evidence: "Top 50 suppliers engaged on climate disclosure. Limited coverage of full supply chain emissions.", pageRef: "62-64", confidence: 68, frameworks: ["CDP", "ISSB S2"] },
-]
-
-// AI Gap & Recommendation Engine data
-const mockGapRecommendations = [
-  { id: "1", title: "No quantified climate scenario analysis for 1.5C pathway", status: "partial" as const, affectedFrameworks: ["ISSB S2", "TCFD", "ESRS E1"], aiReasoning: "The report includes 2C scenario analysis but lacks the 1.5C pathway required by updated TCFD guidance and mandatory under ISSB S2. This creates a compliance gap as regulators increasingly expect Paris-aligned scenario modeling.", recommendation: "Extend scenario analysis to include IEA Net Zero 2050 and NGFS orderly transition scenarios with quantified financial impacts." },
-  { id: "2", title: "Scope 3 emissions not systematically disclosed", status: "missing" as const, affectedFrameworks: ["ISSB S2", "CDP", "ESRS E1"], aiReasoning: "No Scope 3 categories are quantified in the report. ISSB S2 requires disclosure of material Scope 3 categories, and CDP scoring heavily weights Scope 3 completeness. Category 11 (Use of Sold Products) is likely material given the company's product portfolio.", recommendation: "Implement Scope 3 calculation methodology starting with Category 1 (Purchased Goods) and Category 11 (Use of Sold Products) using spend-based and product lifecycle approaches." },
-  { id: "3", title: "Nature-related dependencies not assessed", status: "missing" as const, affectedFrameworks: ["TNFD"], aiReasoning: "The report mentions water stress in risk factors but lacks systematic assessment of ecosystem dependencies. TNFD requires companies to identify and assess nature-related dependencies, impacts, risks, and opportunities using the LEAP approach.", recommendation: "Conduct TNFD LEAP (Locate, Evaluate, Assess, Prepare) analysis across priority operating locations to identify nature dependencies and impacts." },
-  { id: "4", title: "Transition plan lacks detailed milestones", status: "partial" as const, affectedFrameworks: ["ESRS E1", "TCFD"], aiReasoning: "While a high-level net-zero roadmap exists, the transition plan lacks the granular interim targets, capital expenditure allocation, and technology pathway details required by ESRS E1-1 and recommended by TCFD transition plan guidance.", recommendation: "Develop detailed transition plan with 5-year interim targets, technology roadmap, and aligned capital allocation strategy." },
-]
-
-const mockRecommendedActions = [
-  { id: "1", title: "Complete Scope 3 Emissions Inventory", description: "Prioritize Category 11 (Use of Sold Products) and Category 1 (Purchased Goods & Services) to address ISSB S2 requirements.", priority: "high" as const, effort: "significant" as const, category: "data" as const, frameworks: ["ISSB S2", "CDP"] },
-  { id: "2", title: "Conduct TNFD LEAP Assessment", description: "Map nature-related dependencies and impacts across operations and value chain using TNFD LEAP framework.", priority: "high" as const, effort: "significant" as const, category: "strategy" as const, frameworks: ["TNFD"] },
-  { id: "3", title: "Enhance Scenario Analysis Coverage", description: "Add 1.5°C aligned scenarios (IEA NZE, NGFS) to existing climate scenario analysis framework.", priority: "medium" as const, effort: "moderate" as const, category: "disclosure" as const, frameworks: ["TCFD", "ISSB S2"] },
-  { id: "4", title: "Develop Just Transition Framework", description: "Create comprehensive workforce transition plan addressing reskilling, stakeholder engagement, and social impacts.", priority: "medium" as const, effort: "moderate" as const, category: "strategy" as const, frameworks: ["ESRS E1"] },
-  { id: "5", title: "Establish Climate Transition Plan", description: "Formalize detailed transition plan with interim targets, capital allocation, and governance accountability.", priority: "medium" as const, effort: "significant" as const, category: "governance" as const, frameworks: ["ESRS E1", "TCFD"] },
-  { id: "6", title: "Implement Internal Audit of ESG Data", description: "Strengthen data quality controls and prepare for limited assurance on sustainability disclosures.", priority: "low" as const, effort: "quick-win" as const, category: "governance" as const, frameworks: ["ISSB S2", "ESRS E1"] },
-]
-
-interface AnalysisResult {
+interface UploadAnalysisResult {
   company: string
   frameworks: string[]
   file: File
@@ -85,45 +22,101 @@ interface AnalysisResult {
   pages: number
 }
 
+interface AnalysisResult extends UploadAnalysisResult {
+  analysis: EsgAnalysis
+}
+
+function uiStatus(match: RequirementMatch): "met" | "partial" | "missing" {
+  if (match.status === "strong") return "met"
+  if (match.status === "missing" || match.status === "false_positive") return "missing"
+  return "partial"
+}
+
+function evidenceItemsFromAnalysis(analysis: EsgAnalysis) {
+  return analysis.requirementMatches.map((match) => ({
+    id: match.id,
+    framework: match.frameworksSupported.join(", "),
+    requirement: `${match.sourceSheet} - ${match.disclosureArea}: ${match.subTopic} (${match.reuseLevel} reuse)`,
+    status: uiStatus(match),
+    evidence: match.evidenceQuote || undefined,
+    pageRef: match.evidenceLocation !== "Not found" ? match.evidenceLocation : undefined,
+    gap: match.gap || undefined,
+    recommendedFix: match.recommendation || undefined,
+  }))
+}
+
+async function requestAnalysis(data: UploadAnalysisResult) {
+  if (data.file.type === "text/plain") {
+    const sourceText = await data.file.text()
+    const reportUrl = sourceText.match(/Official report URL:\s*(.+)$/)?.[1]?.trim()
+
+    const response = await fetch("/api/analyze-report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        reportUrl,
+        text: reportUrl ? undefined : sourceText,
+        title: data.documentType,
+        company: data.company,
+        frameworks: data.frameworks,
+      }),
+    })
+
+    const payload = await response.json()
+    if (!response.ok || !payload.success) throw new Error(payload.details || payload.error || "Analysis failed")
+    return payload.analysis as EsgAnalysis
+  }
+
+  const formData = new FormData()
+  formData.append("file", data.file)
+  formData.append("company", data.company)
+  formData.append("frameworks", JSON.stringify(data.frameworks))
+
+  const response = await fetch("/api/analyze-report", {
+    method: "POST",
+    body: formData,
+  })
+
+  const payload = await response.json()
+  if (!response.ok || !payload.success) throw new Error(payload.details || payload.error || "Analysis failed")
+  return payload.analysis as EsgAnalysis
+}
+
 export default function ESGDashboard() {
   const [showResults, setShowResults] = useState(false)
   const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null)
   const [activeTab, setActiveTab] = useState("dashboard")
-  const [companyInput, setCompanyInput] = useState("")
-  const [isSearching, setIsSearching] = useState(false)
+  const [analysisError, setAnalysisError] = useState("")
+  const [isAnalyzingReport, setIsAnalyzingReport] = useState(false)
 
-  const handleAnalysisComplete = (data: AnalysisResult) => {
-    setAnalysisResult(data)
-    setShowResults(true)
+  const handleAnalysisComplete = async (data: UploadAnalysisResult) => {
+    setAnalysisError("")
+    setIsAnalyzingReport(true)
+
+    try {
+      const analysis = await requestAnalysis(data)
+      setAnalysisResult({ ...data, analysis })
+      setShowResults(true)
+    } catch (error) {
+      setShowResults(false)
+      setAnalysisResult(null)
+      setAnalysisError(error instanceof Error ? error.message : "Analysis failed")
+    } finally {
+      setIsAnalyzingReport(false)
+    }
   }
-const handleCompanySearch = () => {
-  if (!companyInput.trim()) return
 
-  setIsSearching(true)
-
-  setTimeout(() => {
-    setAnalysisResult({
-      company: companyInput,
-      frameworks: ["TCFD", "ISSB S2", "CDP"],
-      file: new File([], `${companyInput}-report.pdf`),
-      documentType: "Sustainability Report",
-      pages: 156,
-    })
-
-    setShowResults(true)
-    setIsSearching(false)
-  }, 1500)
-}
   const handleExportPDF = () => {
-    console.log("Exporting PDF...")
+    console.log("Exporting PDF is not available yet.")
   }
 
   const handleExportExcel = () => {
-    console.log("Exporting Excel...")
+    console.log("Exporting Excel is not available yet.")
   }
 
-  const companyName = analysisResult?.company || "Sample Corporation"
-  const reportPages = analysisResult?.pages || 156
+  const analysis = analysisResult?.analysis
+  const companyName = analysisResult?.company || "Not available"
+  const evidenceItems = analysis ? evidenceItemsFromAnalysis(analysis) : []
 
   return (
     <div className="min-h-screen bg-background">
@@ -143,23 +136,35 @@ const handleCompanySearch = () => {
               </p>
             </div>
 
-            {!showResults ? (
+            {analysisError && (
+              <div className="mb-6 rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-700">
+                {analysisError}
+              </div>
+            )}
+
+            {isAnalyzingReport && (
+              <div className="mb-6 rounded-lg border border-primary/20 bg-primary/5 p-4 text-sm text-primary">
+                Extracting evidence and calculating framework scores from the report...
+              </div>
+            )}
+
+            {!showResults || !analysis ? (
               <UploadWorkflow onAnalysisComplete={handleAnalysisComplete} />
             ) : (
           <div className="space-y-8">
             {/* AI Analysis Workflow */}
-            <AIWorkflowSection isComplete={true} />
+            <AIWorkflowSection isComplete={true} analysis={analysis} />
 
             {/* Export and Report Info Row */}
             <div className="grid gap-6 lg:grid-cols-2">
               <ReportCard
                 company={companyName}
-                reportTitle={`${companyName} Sustainability Report 2024`}
-                reportDate="March 15, 2024"
-                reportYear={2024}
-                pages={reportPages}
-                fileSize={analysisResult?.file ? `${(analysisResult.file.size / 1024 / 1024).toFixed(1)} MB` : "12.4 MB"}
-                sourceUrl="#"
+                reportTitle={analysis.sourceTitle}
+                reportDate={analysis.reportYear ? `Report year ${analysis.reportYear}` : "Not available"}
+                reportYear={analysis.reportYear}
+                pages={analysis.pages}
+                fileSize={analysisResult.file.size > 0 ? `${(analysisResult.file.size / 1024 / 1024).toFixed(1)} MB` : "Not available"}
+                sourceUrl={analysis.sourceUrl}
               />
               <ExportButtons
                 onExportPDF={handleExportPDF}
@@ -168,25 +173,25 @@ const handleCompanySearch = () => {
             </div>
 
             {/* Framework Scores */}
-            <FrameworkScores scores={mockFrameworkScores} />
+            <FrameworkScores scores={analysis.frameworkScores} />
 
             {/* AI Intelligence Section */}
             <AIIntelligenceSection
-              extractions={mockExtractions}
-              gaps={mockGapRecommendations}
+              extractions={analysis.extractions}
+              gaps={analysis.gapRecommendations}
             />
 
             {/* Evidence Table */}
-            <EvidenceTable items={mockEvidenceItems} />
+            <EvidenceTable items={evidenceItems} />
 
             {/* Disclosures and Gaps */}
             <div className="grid gap-6 lg:grid-cols-2">
-              <StrongestDisclosures disclosures={mockStrongestDisclosures} />
-              <MissingGaps gaps={mockMissingGaps} />
+              <StrongestDisclosures disclosures={analysis.strongestDisclosures} />
+              <MissingGaps gaps={analysis.missingGaps} />
             </div>
 
             {/* Recommended Actions */}
-            <RecommendedActions actions={mockRecommendedActions} />
+            <RecommendedActions actions={analysis.recommendedActions} />
 
             {/* Back Button */}
             <div className="flex justify-center pt-4">
@@ -194,6 +199,7 @@ const handleCompanySearch = () => {
                 onClick={() => {
                   setShowResults(false)
                   setAnalysisResult(null)
+                  setAnalysisError("")
                 }}
                 className="text-sm text-muted-foreground hover:text-foreground transition-colors underline-offset-4 hover:underline"
               >
