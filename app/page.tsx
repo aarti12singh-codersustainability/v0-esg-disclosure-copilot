@@ -27,8 +27,8 @@ interface AnalysisResult extends UploadAnalysisResult {
 }
 
 function uiStatus(match: RequirementMatch): "met" | "partial" | "missing" {
-  if (match.status === "strong") return "met"
-  if (match.status === "missing" || match.status === "false_positive") return "missing"
+  if (match.status === "Met") return "met"
+  if (match.status === "Not found" || match.status === "Negative / withdrawn") return "missing"
   return "partial"
 }
 
@@ -36,10 +36,10 @@ function evidenceItemsFromAnalysis(analysis: EsgAnalysis) {
   return analysis.requirementMatches.map((match) => ({
     id: match.id,
     framework: match.frameworksSupported.join(", "),
-    requirement: `${match.sourceSheet} - ${match.disclosureArea}: ${match.subTopic} (${match.reuseLevel} reuse)`,
+    requirement: `${match.framework} - ${match.pillar}: ${match.requirement}`,
     status: uiStatus(match),
     evidence: match.evidenceQuote || undefined,
-    pageRef: match.evidenceLocation !== "Not found" ? match.evidenceLocation : undefined,
+    pageRef: match.evidenceLocation !== "Not found" && match.evidenceLocation !== "Extraction unclear" ? match.evidenceLocation : undefined,
     gap: match.gap || undefined,
     recommendedFix: match.recommendation || undefined,
   }))
