@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { FRAMEWORK_REQUIREMENTS } from "@/lib/framework-db"
 import { analyzeDisclosureText } from "@/lib/esg/scoring"
 import { validateSourceUrl, type SourceValidation } from "@/lib/esg/source-validation"
 
@@ -77,6 +78,20 @@ async function extractFromUrl(reportUrl: string, companyName?: string, sourceTit
   }
 }
 
+function analyzeReportText(params: {
+  text: string
+  sourceTitle: string
+  sourceUrl?: string
+  sourceType?: string
+  companyName?: string
+  pages?: number
+}) {
+  return analyzeDisclosureText({
+    ...params,
+    requirements: FRAMEWORK_REQUIREMENTS,
+  })
+}
+
 async function analyzeGet(request: Request) {
   const { searchParams } = new URL(request.url)
   const reportUrl = searchParams.get("reportUrl")
@@ -88,7 +103,7 @@ async function analyzeGet(request: Request) {
   }
 
   const extracted = await extractFromUrl(reportUrl, companyName, sourceTitle)
-  const analysis = analyzeDisclosureText({
+  const analysis = analyzeReportText({
     text: extracted.text,
     sourceTitle,
     sourceUrl: reportUrl,
@@ -120,7 +135,7 @@ async function analyzePost(request: Request) {
 
     const buffer = Buffer.from(await file.arrayBuffer())
     const extracted = await extractPdfFromBuffer(buffer)
-    const analysis = analyzeDisclosureText({
+    const analysis = analyzeReportText({
       text: extracted.text,
       sourceTitle: file.name,
       sourceType: "Uploaded PDF report",
@@ -139,7 +154,7 @@ async function analyzePost(request: Request) {
 
   if (reportUrl) {
     const extracted = await extractFromUrl(reportUrl, companyName, sourceTitle)
-    const analysis = analyzeDisclosureText({
+    const analysis = analyzeReportText({
       text: extracted.text,
       sourceTitle,
       sourceUrl: reportUrl,
@@ -158,7 +173,7 @@ async function analyzePost(request: Request) {
   }
 
   if (sourceText.trim()) {
-    const analysis = analyzeDisclosureText({
+    const analysis = analyzeReportText({
       text: sourceText,
       sourceTitle: sourceTitle || "Pasted report text",
       sourceType: "Provided report text",
