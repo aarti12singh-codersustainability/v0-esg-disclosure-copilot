@@ -195,6 +195,11 @@ function allSearchTerms(requirement: FrameworkRequirement) {
     ...requirement.keywords,
     ...requirement.strongEvidence,
     ...relatedTermsFor(requirement),
+    ...(requirement.overlap?.relatedFrameworks ?? []),
+    requirement.overlap?.subTopic ?? "",
+    requirement.overlap?.keyDifference ?? "",
+    requirement.overlap?.leapStage ?? "",
+    requirement.overlap?.outputDeliverable ?? "",
   ]).filter((term) => normalizeText(term).length >= 3)
 }
 
@@ -505,6 +510,12 @@ function matchedSignalsFrom(snippets: string[], requirement: FrameworkRequiremen
 
   if (keywordMatches.length) signals.push(`Requirement terms: ${keywordMatches.slice(0, 5).join(", ")}`)
   if (strongMatches.length) signals.push(`Strong evidence: ${strongMatches.slice(0, 5).join(", ")}`)
+  if (requirement.overlap) {
+    signals.push(`${requirement.overlap.reuseLevel} reuse across ${requirement.overlap.sourceSheet.toLowerCase()} frameworks`)
+    if (requirement.overlap.keyDifference) {
+      signals.push(`Framework nuance: ${requirement.overlap.keyDifference}`)
+    }
+  }
   if (flags.quantitative) signals.push("Quantitative metric or date")
   if (flags.governance) signals.push("Governance or accountability detail")
   if (flags.target) signals.push("Target, baseline, or progress detail")
@@ -519,6 +530,17 @@ function matchedSignalsFrom(snippets: string[], requirement: FrameworkRequiremen
   if (flags.negativeDisclosure) signals.push("Negative or withdrawn disclosure language")
 
   return unique(signals)
+}
+
+function frameworkOverlapFields(requirement: FrameworkRequirement) {
+  return {
+    relatedFrameworks: requirement.overlap?.relatedFrameworks ?? [],
+    reuseLevel: requirement.overlap?.reuseLevel,
+    keyDifference: requirement.overlap?.keyDifference,
+    frameworkOverlap: requirement.overlap,
+    leapStage: requirement.overlap?.leapStage,
+    outputDeliverable: requirement.overlap?.outputDeliverable,
+  }
 }
 
 function missingElementsFor(requirement: FrameworkRequirement, flags: EvidenceFlags) {
@@ -671,6 +693,7 @@ function classifyRequirement(
       pillar: requirement.pillar,
       requirement: requirement.requirement,
       topic: requirement.requirement,
+      ...frameworkOverlapFields(requirement),
       status,
       score,
       confidence: confidenceScore(status, bestScore, 0, extractionAssessment.quality),
@@ -718,6 +741,7 @@ function classifyRequirement(
     pillar: requirement.pillar,
     requirement: requirement.requirement,
     topic: requirement.requirement,
+    ...frameworkOverlapFields(requirement),
     status,
     score,
     confidence: confidenceScore(status, bestScore, evidenceWindows.length, extractionAssessment.quality),
