@@ -39,6 +39,22 @@ type EvidenceWindow = {
   end: number
   score: number
   matchedTerms: string[]
+  pages: number[]
+}
+
+type PageRange = {
+  page: number
+  start: number
+  end: number
+}
+
+type SourceEvidence = {
+  quote: string
+  pages: number[]
+  pageRef?: string
+  score: number
+  matchedTerms: string[]
+  matchedSignals: string[]
 }
 
 const EXTRACTION_WARNING =
@@ -201,6 +217,11 @@ function allSearchTerms(requirement: FrameworkRequirement) {
     requirement.overlap?.leapStage ?? "",
     requirement.overlap?.outputDeliverable ?? "",
   ]).filter((term) => normalizeText(term).length >= 3)
+}
+
+function pageRefFor(pages: number[]) {
+  if (!pages.length) return undefined
+  return pages.length === 1 ? String(pages[0]) : pages.join(", ")
 }
 
 function detectFutureIntent(text: string) {
@@ -390,6 +411,31 @@ function detectEvidenceFlags(text: string): EvidenceFlags {
   }
 }
 
+function evidenceSignalsFor(snippet: string, requirement: FrameworkRequirement) {
+  const normalized = normalizeText(snippet)
+  const flags = detectEvidenceFlags(snippet)
+  const signals: string[] = []
+  const keywordMatches = requirement.keywords.filter((keyword) => normalized.includes(normalizeText(keyword)))
+  const strongMatches = requirement.strongEvidence.filter((term) => normalized.includes(normalizeText(term)))
+
+  if (keywordMatches.length) signals.push(`Requirement terms: ${keywordMatches.slice(0, 5).join(", ")}`)
+  if (strongMatches.length) signals.push(`Strong evidence: ${strongMatches.slice(0, 5).join(", ")}`)
+  if (flags.quantitative) signals.push("Quantitative metric or date")
+  if (flags.governance) signals.push("Governance or accountability detail")
+  if (flags.target) signals.push("Target, baseline, or progress detail")
+  if (flags.methodology) signals.push("Methodology, boundary, or assurance detail")
+  if (flags.process) signals.push("Process or control detail")
+  if (flags.scenario) signals.push("Scenario analysis detail")
+  if (flags.location) signals.push("Location-specific evidence")
+  if (flags.valueChain) signals.push("Value chain evidence")
+  if (flags.assurance) signals.push("Assurance or verification evidence")
+  if (flags.materiality) signals.push("Materiality or IRO evidence")
+  if (flags.futureIntent) signals.push("Future-intent language")
+  if (flags.negativeDisclosure) signals.push("Negative or withdrawn disclosure language")
+
+  return unique(signals)
+}
+
 function scoreEvidenceWindow(snippet: string, requirement: FrameworkRequirement) {
   const normalized = normalizeText(snippet)
   const flags = detectEvidenceFlags(snippet)
@@ -408,7 +454,17 @@ function scoreEvidenceWindow(snippet: string, requirement: FrameworkRequirement)
   return clamp(score, 0, 100)
 }
 
-function findEvidenceWindows(text: string, requirement: FrameworkRequirement) {
+function pagesForRange(start: number, end: number, pageRanges: PageRange[]) {
+  return pageRanges
+    .filter((range) => start <= range.end && end >= range.start)
+    .map((range) => range.page)
+}
+
+function findEvidenceWindows(
+  text: string,
+  requirement: FrameworkRequirement,
+  pageRanges: PageRange[]
+) {
   const readableText = text.replace(/\s+/g, " ").trim()
   const searchableText = normalizeText(readableText)
   const terms = allSearchTerms(requirement)
@@ -449,6 +505,7 @@ function findEvidenceWindows(text: string, requirement: FrameworkRequirement) {
   return mergedRanges
     .map<EvidenceWindow>((range) => {
       const snippet = readableText.slice(range.start, range.end).trim()
+      const pages = pagesForRange(range.start, range.end, pageRanges)
 
       return {
         snippet,
@@ -456,11 +513,23 @@ function findEvidenceWindows(text: string, requirement: FrameworkRequirement) {
         end: range.end,
         score: scoreEvidenceWindow(snippet, requirement),
         matchedTerms: range.terms,
+        pages,
       }
     })
     .filter((window) => window.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, 5)
+}
+
+function sourceEvidenceFrom(windows: EvidenceWindow[], requirement: FrameworkRequirement): SourceEvidence[] {
+  return windows.map((window) => ({
+    quote: window.snippet,
+    pages: window.pages,
+    pageRef: pageRefFor(window.pages),
+    score: window.score,
+    matchedTerms: window.matchedTerms,
+    matchedSignals: evidenceSignalsFor(window.snippet, requirement),
+  }))
 }
 
 function assessExtractionQuality(text: string): ExtractionAssessment {
@@ -675,11 +744,14 @@ function buildRecommendation(requirement: FrameworkRequirement, status: Classifi
 function classifyRequirement(
   requirement: FrameworkRequirement,
   text: string,
-  extractionAssessment: ExtractionAssessment
+  extractionAssessment: ExtractionAssessment,
+  pageRanges: PageRange[]
 ) {
-  const evidenceWindows = findEvidenceWindows(text, requirement)
+  const evidenceWindows = findEvidenceWindows(text, requirement, pageRanges)
+  const sourceEvidence = sourceEvidenceFrom(evidenceWindows, requirement)
   const evidenceSnippets = evidenceWindows.map((window) => window.snippet)
   const bestScore = evidenceWindows[0]?.score || 0
+  const primaryPageRef = sourceEvidence[0]?.pageRef
 
   if (!evidenceWindows.length) {
     const status: ClassificationStatus =
@@ -702,6 +774,9 @@ function classifyRequirement(
           ? EXTRACTION_WARNING
           : "No relevant evidence found.",
       evidenceSnippets: [],
+      sourceEvidence: [],
+      evidenceQuotes: [],
+      pageRef: undefined,
       reasoning: buildReasoning(status, requirement, [], missingElements),
       recommendation: buildRecommendation(requirement, status, missingElements),
       matchedSignals: [],
@@ -747,6 +822,9 @@ function classifyRequirement(
     confidence: confidenceScore(status, bestScore, evidenceWindows.length, extractionAssessment.quality),
     evidence: evidenceSnippets[0] || "No relevant evidence found.",
     evidenceSnippets,
+    sourceEvidence,
+    evidenceQuotes: sourceEvidence.map((item) => item.quote),
+    pageRef: primaryPageRef,
     reasoning: buildReasoning(status, requirement, matchedSignals, missingElements),
     recommendation: buildRecommendation(requirement, status, missingElements),
     matchedSignals,
@@ -780,6 +858,37 @@ function summarizeFrameworks(findings: Array<ReturnType<typeof classifyRequireme
   )
 }
 
+function buildAnalyzableText(parsedText: string, pageTexts: string[]) {
+  if (!pageTexts.length) {
+    return {
+      text: parsedText || "",
+      pageRanges: [] as PageRange[],
+    }
+  }
+
+  let cursor = 0
+  const pageRanges: PageRange[] = []
+  const parts = pageTexts.map((pageText, index) => {
+    const normalizedPageText = pageText.replace(/\s+/g, " ").trim()
+    const start = cursor
+    const end = start + normalizedPageText.length
+
+    pageRanges.push({
+      page: index + 1,
+      start,
+      end,
+    })
+
+    cursor = end + 1
+    return normalizedPageText
+  })
+
+  return {
+    text: parts.join(" "),
+    pageRanges,
+  }
+}
+
 async function analyzePdf(reportUrl: string) {
   const response = await fetch(reportUrl)
 
@@ -789,12 +898,28 @@ async function analyzePdf(reportUrl: string) {
 
   const arrayBuffer = await response.arrayBuffer()
   const buffer = Buffer.from(arrayBuffer)
-  const parsed = await pdfParse(buffer)
-  const text = parsed.text || ""
+  const pageTexts: string[] = []
+  const parsed = await pdfParse(buffer, {
+    pagerender: async (pageData: any) => {
+      const textContent = await pageData.getTextContent({
+        normalizeWhitespace: true,
+        disableCombineTextItems: false,
+      })
+      const pageText = textContent.items
+        .map((item: { str?: string }) => item.str || "")
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim()
+
+      pageTexts.push(pageText)
+      return pageText
+    },
+  })
+  const { text, pageRanges } = buildAnalyzableText(parsed.text || "", pageTexts)
   const extractionAssessment = assessExtractionQuality(text)
 
   const findings = FRAMEWORK_REQUIREMENTS.map((requirement) =>
-    classifyRequirement(requirement, text, extractionAssessment)
+    classifyRequirement(requirement, text, extractionAssessment, pageRanges)
   )
 
   return {
