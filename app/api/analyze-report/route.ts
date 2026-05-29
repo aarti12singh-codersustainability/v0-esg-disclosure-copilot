@@ -1,137 +1,788 @@
 import { NextResponse } from "next/server"
+import {
+  FRAMEWORK_REQUIREMENTS,
+  type EvidenceType,
+  type FrameworkRequirement,
+} from "@/lib/framework-db"
 
 const pdfParse = require("pdf-parse")
 
-const TOPICS = [
-  {
-    topic: "Scope 1 emissions",
-    keywords: ["scope 1", "scope one"],
-  },
-  {
-    topic: "Scope 2 emissions",
-    keywords: ["scope 2", "scope two"],
-  },
-  {
-    topic: "Scope 3 emissions",
-    keywords: ["scope 3", "scope three", "value chain emissions"],
-  },
-  {
-    topic: "Net zero target",
-    keywords: ["net zero", "net-zero", "carbon neutral"],
-  },
-  {
-    topic: "TCFD disclosure",
-    keywords: ["tcfd", "task force on climate-related financial disclosures"],
-  },
-  {
-    topic: "Climate scenario analysis",
-    keywords: ["scenario analysis", "1.5°c", "2°c", "climate scenario"],
-  },
-  {
-    topic: "Transition plan",
-    keywords: ["transition plan", "decarbonization roadmap"],
-  },
-  {
-    topic: "SBTi target",
-    keywords: ["sbti", "science based targets"],
-  },
-  {
-    topic: "TNFD / biodiversity",
-    keywords: ["tnfd", "biodiversity", "nature-related"],
-  },
+export const runtime = "nodejs"
+
+type ClassificationStatus =
+  | "Met"
+  | "Partial"
+  | "Mentioned only"
+  | "Future intent"
+  | "Negative / withdrawn"
+  | "Not found"
+  | "Extraction unclear"
+
+type ExtractionQuality = "high" | "medium" | "low"
+
+type ExtractionAssessment = {
+  quality: ExtractionQuality
+  warning?: string
+  textLength: number
+  meaningfulTermCount: number
+  fragmented: boolean
+}
+
+type EvidenceFlags = Record<EvidenceType, boolean> & {
+  futureIntent: boolean
+  negativeDisclosure: boolean
+}
+
+type EvidenceWindow = {
+  snippet: string
+  start: number
+  end: number
+  score: number
+  matchedTerms: string[]
+}
+
+const EXTRACTION_WARNING =
+  "Report text extraction appears incomplete. Results may understate disclosure quality."
+
+const FUTURE_TERMS = [
+  "plan to",
+  "plans to",
+  "intend to",
+  "intends to",
+  "expects to",
+  "aim to",
+  "aims to",
+  "working toward",
+  "exploring",
+  "evaluating",
+  "will develop",
+  "will assess",
+  "will evaluate",
+  "will report",
+  "will disclose",
 ]
 
 const NEGATIVE_TERMS = [
   "withdraw",
   "withdrawn",
-  "abandoned",
   "paused",
+  "abandoned",
+  "discontinued",
+  "removed",
+  "no longer pursues",
+  "no longer pursuing",
   "not aligned",
-  "not currently",
-  "no longer",
+  "does not report",
+  "do not report",
+  "not currently report",
+  "not disclosed",
 ]
 
-const FUTURE_TERMS = [
-  "plan to",
-  "intend to",
-  "aim to",
-  "working toward",
-  "exploring",
-  "evaluating",
-]
-
-function classify(snippet: string) {
-  const lower = snippet.toLowerCase()
-
-  if (NEGATIVE_TERMS.some((term) => lower.includes(term))) {
-    return "Negative / withdrawn"
-  }
-
-  if (FUTURE_TERMS.some((term) => lower.includes(term))) {
-    return "Future intent"
-  }
-
-  const hasNumbers = /\d/.test(snippet)
-
-  if (hasNumbers) return "Partial"
-
-  return "Mentioned only"
+const RELATED_PHRASES: Record<string, string[]> = {
+  climate: [
+    "decarbonization",
+    "emissions reduction",
+    "energy transition",
+    "climate resilience",
+    "transition risk",
+    "physical risk",
+  ],
+  emissions: [
+    "greenhouse gas",
+    "GHG",
+    "carbon footprint",
+    "CO2e",
+    "carbon dioxide equivalent",
+    "operational emissions",
+  ],
+  governance: [
+    "oversight",
+    "accountability",
+    "committee",
+    "board responsibility",
+    "executive responsibility",
+    "remuneration",
+  ],
+  nature: [
+    "biodiversity",
+    "ecosystem services",
+    "natural capital",
+    "water stress",
+    "deforestation",
+    "habitat",
+  ],
+  materiality: [
+    "material topics",
+    "stakeholder engagement",
+    "financial materiality",
+    "impact materiality",
+    "impacts risks and opportunities",
+  ],
 }
 
-function extractSnippet(text: string, keywords: string[]) {
-  const lower = text.toLowerCase()
+const ESG_TERMS = [
+  "climate",
+  "emissions",
+  "scope 1",
+  "scope 2",
+  "scope 3",
+  "greenhouse gas",
+  "sustainability",
+  "ESG",
+  "TCFD",
+  "CDP",
+  "TNFD",
+  "ESRS",
+  "biodiversity",
+  "nature",
+  "materiality",
+  "assurance",
+  "net zero",
+  "transition plan",
+  "scenario analysis",
+  "risk management",
+  "targets",
+]
 
-  for (const keyword of keywords) {
-    const index = lower.indexOf(keyword.toLowerCase())
+function normalizeText(text: string) {
+  return text
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\u201c\u201d]/g, "\"")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase()
+}
 
-    if (index !== -1) {
-      const start = Math.max(0, index - 300)
-      const end = Math.min(text.length, index + 700)
+function unique(values: string[]) {
+  return Array.from(new Set(values.filter(Boolean)))
+}
 
-      return text.slice(start, end).replace(/\s+/g, " ").trim()
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value))
+}
+
+function includesAny(normalizedText: string, terms: string[]) {
+  return terms.some((term) => normalizedText.includes(normalizeText(term)))
+}
+
+function countMatches(normalizedText: string, terms: string[]) {
+  return unique(terms.map(normalizeText)).filter((term) => normalizedText.includes(term)).length
+}
+
+function relatedTermsFor(requirement: FrameworkRequirement) {
+  const basis = normalizeText(
+    `${requirement.framework} ${requirement.pillar} ${requirement.requirement} ${requirement.keywords.join(" ")}`
+  )
+
+  const related: string[] = []
+
+  if (basis.includes("climate") || requirement.framework === "TCFD") related.push(...RELATED_PHRASES.climate)
+  if (basis.includes("emission") || basis.includes("scope")) related.push(...RELATED_PHRASES.emissions)
+  if (basis.includes("governance") || basis.includes("board") || basis.includes("management")) related.push(...RELATED_PHRASES.governance)
+  if (basis.includes("nature") || basis.includes("biodiversity") || requirement.framework === "TNFD") related.push(...RELATED_PHRASES.nature)
+  if (basis.includes("materiality") || requirement.framework === "ESRS") related.push(...RELATED_PHRASES.materiality)
+
+  return unique(related)
+}
+
+function allSearchTerms(requirement: FrameworkRequirement) {
+  return unique([
+    requirement.framework,
+    requirement.pillar,
+    requirement.requirement,
+    ...requirement.keywords,
+    ...requirement.strongEvidence,
+    ...relatedTermsFor(requirement),
+  ]).filter((term) => normalizeText(term).length >= 3)
+}
+
+function detectFutureIntent(text: string) {
+  const normalized = normalizeText(text)
+  return includesAny(normalized, FUTURE_TERMS)
+}
+
+function detectNegativeDisclosure(text: string) {
+  const normalized = normalizeText(text)
+  return includesAny(normalized, NEGATIVE_TERMS)
+}
+
+function detectQuantitativeEvidence(text: string) {
+  const normalized = normalizeText(text)
+
+  return (
+    /\b\d+(\.\d+)?\s?(%|percent|tco2e|mtco2e|co2e|tonnes|tons|mwh|kwh|m3|hectares|ha|usd|\$|eur|gbp|million|billion)\b/.test(normalized) ||
+    /\b(scope\s?[123]).{0,80}\b\d/.test(normalized) ||
+    /\b20\d{2}\b.{0,80}\b(baseline|base year|target|progress|reduction|reduced)\b/.test(normalized) ||
+    /\b(baseline|base year|target|progress|reduction|reduced)\b.{0,80}\b20\d{2}\b/.test(normalized)
+  )
+}
+
+function detectGovernanceEvidence(text: string) {
+  const normalized = normalizeText(text)
+  return includesAny(normalized, [
+    "board",
+    "committee",
+    "oversight",
+    "management",
+    "executive",
+    "accountability",
+    "responsibility",
+    "remuneration",
+    "incentive",
+    "governance structure",
+  ])
+}
+
+function detectTargetEvidence(text: string) {
+  const normalized = normalizeText(text)
+  return (
+    includesAny(normalized, [
+      "target",
+      "goal",
+      "baseline",
+      "base year",
+      "target year",
+      "net zero",
+      "science-based",
+      "SBTi",
+      "progress against",
+      "reduction pathway",
+    ]) && (/\b20\d{2}\b/.test(normalized) || /\d+(\.\d+)?\s?(%|percent)\b/.test(normalized))
+  )
+}
+
+function detectMethodologyEvidence(text: string) {
+  const normalized = normalizeText(text)
+  return includesAny(normalized, [
+    "methodology",
+    "method",
+    "calculation",
+    "GHG Protocol",
+    "emission factors",
+    "reporting boundary",
+    "organizational boundary",
+    "assurance",
+    "verified",
+    "limited assurance",
+    "reasonable assurance",
+    "LEAP",
+    "scenario",
+    "model",
+    "assumptions",
+    "basis of preparation",
+  ])
+}
+
+function detectProcessEvidence(text: string) {
+  const normalized = normalizeText(text)
+  return includesAny(normalized, [
+    "process",
+    "assessment",
+    "identify",
+    "assess",
+    "manage",
+    "monitor",
+    "integrated",
+    "controls",
+    "due diligence",
+    "stakeholder engagement",
+    "risk register",
+    "policy",
+  ])
+}
+
+function detectScenarioEvidence(text: string) {
+  const normalized = normalizeText(text)
+  return includesAny(normalized, [
+    "scenario analysis",
+    "climate scenario",
+    "1.5c",
+    "1.5 c",
+    "2c",
+    "2 c",
+    "IEA",
+    "NGFS",
+    "RCP",
+    "SSP",
+    "stress testing",
+    "resilience",
+  ])
+}
+
+function detectLocationEvidence(text: string) {
+  const normalized = normalizeText(text)
+  return includesAny(normalized, [
+    "location",
+    "site-level",
+    "asset-level",
+    "geospatial",
+    "protected area",
+    "water basin",
+    "priority location",
+    "sensitive location",
+    "facility",
+  ])
+}
+
+function detectValueChainEvidence(text: string) {
+  const normalized = normalizeText(text)
+  return includesAny(normalized, [
+    "value chain",
+    "supply chain",
+    "supplier",
+    "upstream",
+    "downstream",
+    "customers",
+    "purchased goods",
+    "use of sold products",
+  ])
+}
+
+function detectAssuranceEvidence(text: string) {
+  const normalized = normalizeText(text)
+  return includesAny(normalized, [
+    "assurance",
+    "verified",
+    "verification",
+    "third-party",
+    "independent",
+    "limited assurance",
+    "reasonable assurance",
+    "assurance statement",
+  ])
+}
+
+function detectMaterialityEvidence(text: string) {
+  const normalized = normalizeText(text)
+  return includesAny(normalized, [
+    "double materiality",
+    "impact materiality",
+    "financial materiality",
+    "material impacts",
+    "material risks",
+    "material opportunities",
+    "IRO",
+    "material topics",
+  ])
+}
+
+function detectEvidenceFlags(text: string): EvidenceFlags {
+  return {
+    quantitative: detectQuantitativeEvidence(text),
+    governance: detectGovernanceEvidence(text),
+    target: detectTargetEvidence(text),
+    methodology: detectMethodologyEvidence(text),
+    process: detectProcessEvidence(text),
+    scenario: detectScenarioEvidence(text),
+    location: detectLocationEvidence(text),
+    valueChain: detectValueChainEvidence(text),
+    assurance: detectAssuranceEvidence(text),
+    materiality: detectMaterialityEvidence(text),
+    futureIntent: detectFutureIntent(text),
+    negativeDisclosure: detectNegativeDisclosure(text),
+  }
+}
+
+function scoreEvidenceWindow(snippet: string, requirement: FrameworkRequirement) {
+  const normalized = normalizeText(snippet)
+  const flags = detectEvidenceFlags(snippet)
+
+  let score = 0
+  score += countMatches(normalized, requirement.keywords) * 8
+  score += countMatches(normalized, requirement.strongEvidence) * 12
+  score += countMatches(normalized, relatedTermsFor(requirement)) * 5
+
+  for (const evidenceType of requirement.evidenceTypes) {
+    if (flags[evidenceType]) score += 14
+  }
+
+  if (flags.negativeDisclosure || flags.futureIntent) score += 10
+
+  return clamp(score, 0, 100)
+}
+
+function findEvidenceWindows(text: string, requirement: FrameworkRequirement) {
+  const readableText = text.replace(/\s+/g, " ").trim()
+  const searchableText = normalizeText(readableText)
+  const terms = allSearchTerms(requirement)
+  const ranges: Array<{ start: number; end: number; terms: string[] }> = []
+
+  for (const term of terms) {
+    const normalizedTerm = normalizeText(term)
+    let index = searchableText.indexOf(normalizedTerm)
+    let hitsForTerm = 0
+
+    while (index !== -1 && hitsForTerm < 40 && ranges.length < 600) {
+      ranges.push({
+        start: Math.max(0, index - 450),
+        end: Math.min(readableText.length, index + normalizedTerm.length + 950),
+        terms: [term],
+      })
+
+      hitsForTerm += 1
+      index = searchableText.indexOf(normalizedTerm, index + normalizedTerm.length)
     }
   }
 
-  return ""
+  const mergedRanges = ranges
+    .sort((a, b) => a.start - b.start)
+    .reduce<Array<{ start: number; end: number; terms: string[] }>>((merged, range) => {
+      const previous = merged[merged.length - 1]
+
+      if (previous && range.start <= previous.end) {
+        previous.end = Math.max(previous.end, range.end)
+        previous.terms = unique([...previous.terms, ...range.terms])
+      } else {
+        merged.push({ ...range, terms: unique(range.terms) })
+      }
+
+      return merged
+    }, [])
+
+  return mergedRanges
+    .map<EvidenceWindow>((range) => {
+      const snippet = readableText.slice(range.start, range.end).trim()
+
+      return {
+        snippet,
+        start: range.start,
+        end: range.end,
+        score: scoreEvidenceWindow(snippet, requirement),
+        matchedTerms: range.terms,
+      }
+    })
+    .filter((window) => window.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5)
+}
+
+function assessExtractionQuality(text: string): ExtractionAssessment {
+  const normalized = normalizeText(text)
+  const words = normalized.match(/[a-z0-9][a-z0-9-]*/g) || []
+  const singleCharacterWords = words.filter((word) => word.length === 1).length
+  const singleCharacterRatio = words.length ? singleCharacterWords / words.length : 1
+  const meaningfulTermCount = ESG_TERMS.filter((term) => normalized.includes(normalizeText(term))).length
+  const textLength = text.trim().length
+  const fragmented = singleCharacterRatio > 0.18 || /([A-Za-z]\s){12,}/.test(text)
+
+  let qualityPoints = 0
+
+  if (textLength >= 40000) qualityPoints += 3
+  else if (textLength >= 15000) qualityPoints += 2
+  else if (textLength >= 5000) qualityPoints += 1
+
+  if (meaningfulTermCount >= 14) qualityPoints += 3
+  else if (meaningfulTermCount >= 7) qualityPoints += 2
+  else if (meaningfulTermCount >= 4) qualityPoints += 1
+
+  if (!fragmented) qualityPoints += 2
+
+  const quality: ExtractionQuality =
+    qualityPoints >= 7 ? "high" : qualityPoints >= 4 ? "medium" : "low"
+
+  return {
+    quality,
+    warning:
+      quality === "low" || textLength < 5000 || fragmented || meaningfulTermCount < 4
+        ? EXTRACTION_WARNING
+        : undefined,
+    textLength,
+    meaningfulTermCount,
+    fragmented,
+  }
+}
+
+function matchedSignalsFrom(snippets: string[], requirement: FrameworkRequirement) {
+  const joined = snippets.join(" ")
+  const normalized = normalizeText(joined)
+  const flags = detectEvidenceFlags(joined)
+  const signals: string[] = []
+
+  const keywordMatches = requirement.keywords.filter((keyword) => normalized.includes(normalizeText(keyword)))
+  const strongMatches = requirement.strongEvidence.filter((term) => normalized.includes(normalizeText(term)))
+
+  if (keywordMatches.length) signals.push(`Requirement terms: ${keywordMatches.slice(0, 5).join(", ")}`)
+  if (strongMatches.length) signals.push(`Strong evidence: ${strongMatches.slice(0, 5).join(", ")}`)
+  if (flags.quantitative) signals.push("Quantitative metric or date")
+  if (flags.governance) signals.push("Governance or accountability detail")
+  if (flags.target) signals.push("Target, baseline, or progress detail")
+  if (flags.methodology) signals.push("Methodology, boundary, or assurance detail")
+  if (flags.process) signals.push("Process or control detail")
+  if (flags.scenario) signals.push("Scenario analysis detail")
+  if (flags.location) signals.push("Location-specific evidence")
+  if (flags.valueChain) signals.push("Value chain evidence")
+  if (flags.assurance) signals.push("Assurance or verification evidence")
+  if (flags.materiality) signals.push("Materiality or IRO evidence")
+  if (flags.futureIntent) signals.push("Future-intent language")
+  if (flags.negativeDisclosure) signals.push("Negative or withdrawn disclosure language")
+
+  return unique(signals)
+}
+
+function missingElementsFor(requirement: FrameworkRequirement, flags: EvidenceFlags) {
+  const labels: Record<EvidenceType, string> = {
+    quantitative: "quantified metrics or values",
+    governance: "governance accountability",
+    target: "target, baseline, target year, or progress detail",
+    methodology: "methodology, boundary, assumptions, or assurance detail",
+    process: "process, controls, or implementation detail",
+    scenario: "scenario analysis assumptions or resilience findings",
+    location: "location-specific assessment",
+    valueChain: "value chain coverage",
+    assurance: "assurance or verification scope",
+    materiality: "double materiality or IRO assessment detail",
+  }
+
+  return requirement.evidenceTypes
+    .filter((evidenceType) => !flags[evidenceType])
+    .map((evidenceType) => labels[evidenceType])
+}
+
+function hasMetEvidence(requirement: FrameworkRequirement, flags: EvidenceFlags, strongEvidenceMatches: number) {
+  const matchedExpected = requirement.evidenceTypes.filter((evidenceType) => flags[evidenceType]).length
+
+  // Met requires substantive disclosure signals, not only framework or topic keywords.
+  if (requirement.evidenceTypes.includes("governance")) {
+    return flags.governance && (flags.process || flags.methodology || strongEvidenceMatches >= 2)
+  }
+
+  if (requirement.evidenceTypes.includes("scenario")) {
+    return flags.scenario && (flags.methodology || flags.quantitative) && strongEvidenceMatches >= 1
+  }
+
+  if (requirement.evidenceTypes.includes("target")) {
+    return flags.target && (flags.quantitative || flags.methodology) && strongEvidenceMatches >= 1
+  }
+
+  if (requirement.evidenceTypes.includes("materiality")) {
+    return flags.materiality && (flags.methodology || flags.process || flags.valueChain)
+  }
+
+  if (requirement.evidenceTypes.includes("location")) {
+    return flags.location && (flags.methodology || flags.process || flags.valueChain)
+  }
+
+  if (requirement.evidenceTypes.includes("valueChain")) {
+    return flags.valueChain && (flags.methodology || flags.quantitative || flags.process)
+  }
+
+  const requiredMatches = requirement.evidenceTypes.length >= 3 ? 2 : requirement.evidenceTypes.length
+  return matchedExpected >= requiredMatches && (strongEvidenceMatches >= 1 || flags.methodology || flags.quantitative)
+}
+
+function statusScore(status: ClassificationStatus, evidenceScore: number, extractionQuality: ExtractionQuality) {
+  const extractionAdjustment = extractionQuality === "high" ? 4 : extractionQuality === "medium" ? 0 : -4
+
+  switch (status) {
+    case "Met":
+      return clamp(82 + Math.round(evidenceScore / 7) + extractionAdjustment, 80, 100)
+    case "Partial":
+      return clamp(55 + Math.round(evidenceScore / 5) + extractionAdjustment, 50, 79)
+    case "Mentioned only":
+      return clamp(28 + Math.round(evidenceScore / 8), 25, 49)
+    case "Future intent":
+      return clamp(38 + Math.round(evidenceScore / 10), 30, 55)
+    case "Negative / withdrawn":
+      return clamp(10 + Math.round(evidenceScore / 8), 0, 30)
+    case "Extraction unclear":
+      return 45
+    case "Not found":
+    default:
+      return extractionQuality === "high" ? 10 : 18
+  }
+}
+
+function confidenceScore(status: ClassificationStatus, evidenceScore: number, windowCount: number, extractionQuality: ExtractionQuality) {
+  if (status === "Extraction unclear") return 35
+
+  const extractionAdjustment = extractionQuality === "high" ? 12 : extractionQuality === "medium" ? 0 : -18
+
+  if (status === "Not found") {
+    return extractionQuality === "high" ? 72 : extractionQuality === "medium" ? 55 : 35
+  }
+
+  return clamp(45 + Math.round(evidenceScore / 2) + windowCount * 4 + extractionAdjustment, 30, 95)
+}
+
+function buildReasoning(status: ClassificationStatus, requirement: FrameworkRequirement, matchedSignals: string[], missingElements: string[]) {
+  if (status === "Extraction unclear") {
+    return "PDF text extraction quality is too limited to make a fair requirement-level assessment."
+  }
+
+  if (status === "Not found") {
+    return `No evidence window matched ${requirement.framework} ${requirement.pillar} requirement terms or related disclosure language.`
+  }
+
+  if (status === "Negative / withdrawn") {
+    return "Relevant evidence was found, but the disclosure indicates the company withdrew, paused, discontinued, or does not report the item."
+  }
+
+  if (status === "Future intent") {
+    return "Relevant evidence was found, but it describes planned, intended, exploratory, or future disclosure rather than current implementation."
+  }
+
+  if (status === "Met") {
+    return `Evidence includes substantive disclosure signals for ${requirement.pillar}: ${matchedSignals.slice(0, 4).join("; ")}.`
+  }
+
+  if (status === "Partial") {
+    return `Relevant evidence exists, but key details are incomplete: ${missingElements.slice(0, 3).join(", ") || "additional supporting detail needed"}.`
+  }
+
+  return "The topic is mentioned, but the evidence window lacks metrics, process, governance, target, methodology, or implementation detail needed for a stronger classification."
+}
+
+function buildRecommendation(requirement: FrameworkRequirement, status: ClassificationStatus, missingElements: string[]) {
+  if (status === "Met") {
+    return `Maintain clear evidence for ${requirement.requirement}, including consistent metrics, governance, methodology, or progress details in future reports.`
+  }
+
+  if (status === "Extraction unclear") {
+    return "Review the source PDF extraction or provide a text-searchable report before treating this item as a disclosure gap."
+  }
+
+  if (missingElements.length) {
+    return `${requirement.recommendation} Missing elements detected: ${missingElements.slice(0, 3).join(", ")}.`
+  }
+
+  return requirement.recommendation
+}
+
+function classifyRequirement(
+  requirement: FrameworkRequirement,
+  text: string,
+  extractionAssessment: ExtractionAssessment
+) {
+  const evidenceWindows = findEvidenceWindows(text, requirement)
+  const evidenceSnippets = evidenceWindows.map((window) => window.snippet)
+  const bestScore = evidenceWindows[0]?.score || 0
+
+  if (!evidenceWindows.length) {
+    const status: ClassificationStatus =
+      extractionAssessment.quality === "low" ? "Extraction unclear" : "Not found"
+    const missingElements = missingElementsFor(requirement, detectEvidenceFlags(""))
+    const score = statusScore(status, bestScore, extractionAssessment.quality)
+
+    return {
+      id: requirement.id,
+      framework: requirement.framework,
+      pillar: requirement.pillar,
+      requirement: requirement.requirement,
+      topic: requirement.requirement,
+      status,
+      score,
+      confidence: confidenceScore(status, bestScore, 0, extractionAssessment.quality),
+      evidence:
+        status === "Extraction unclear"
+          ? EXTRACTION_WARNING
+          : "No relevant evidence found.",
+      evidenceSnippets: [],
+      reasoning: buildReasoning(status, requirement, [], missingElements),
+      recommendation: buildRecommendation(requirement, status, missingElements),
+      matchedSignals: [],
+      missingElements,
+      gap: missingElements.join("; ") || undefined,
+      recommendedFix: buildRecommendation(requirement, status, missingElements),
+    }
+  }
+
+  const combinedEvidence = evidenceSnippets.join(" ")
+  const flags = detectEvidenceFlags(combinedEvidence)
+  const matchedSignals = matchedSignalsFrom(evidenceSnippets, requirement)
+  const missingElements = missingElementsFor(requirement, flags)
+  const strongEvidenceMatches = countMatches(normalizeText(combinedEvidence), requirement.strongEvidence)
+  const hasSubstantiveEvidence = requirement.evidenceTypes.some((evidenceType) => flags[evidenceType])
+
+  // Classification separates relevance from sufficiency so a keyword hit can never become Met by itself.
+  let status: ClassificationStatus
+
+  if (flags.negativeDisclosure) {
+    status = "Negative / withdrawn"
+  } else if (flags.futureIntent && !hasMetEvidence(requirement, flags, strongEvidenceMatches)) {
+    status = "Future intent"
+  } else if (hasMetEvidence(requirement, flags, strongEvidenceMatches)) {
+    status = "Met"
+  } else if (hasSubstantiveEvidence || strongEvidenceMatches > 0 || bestScore >= 35) {
+    status = "Partial"
+  } else {
+    status = "Mentioned only"
+  }
+
+  const score = statusScore(status, bestScore, extractionAssessment.quality)
+
+  return {
+    id: requirement.id,
+    framework: requirement.framework,
+    pillar: requirement.pillar,
+    requirement: requirement.requirement,
+    topic: requirement.requirement,
+    status,
+    score,
+    confidence: confidenceScore(status, bestScore, evidenceWindows.length, extractionAssessment.quality),
+    evidence: evidenceSnippets[0] || "No relevant evidence found.",
+    evidenceSnippets,
+    reasoning: buildReasoning(status, requirement, matchedSignals, missingElements),
+    recommendation: buildRecommendation(requirement, status, missingElements),
+    matchedSignals,
+    missingElements,
+    gap: missingElements.join("; ") || undefined,
+    recommendedFix: buildRecommendation(requirement, status, missingElements),
+  }
+}
+
+function summarizeFrameworks(findings: Array<ReturnType<typeof classifyRequirement>>) {
+  return FRAMEWORK_REQUIREMENTS.reduce<Array<{ framework: string; score: number; met: number; total: number }>>(
+    (summary, requirement) => {
+      const existing = summary.find((item) => item.framework === requirement.framework)
+      const relatedFindings = findings.filter((finding) => finding.framework === requirement.framework)
+      const totalScore = relatedFindings.reduce((sum, finding) => sum + finding.score, 0)
+      const total = relatedFindings.length || 1
+      const met = relatedFindings.filter((finding) => finding.status === "Met").length
+
+      if (existing) return summary
+
+      summary.push({
+        framework: requirement.framework,
+        score: Math.round(totalScore / total),
+        met,
+        total,
+      })
+
+      return summary
+    },
+    []
+  )
 }
 
 async function analyzePdf(reportUrl: string) {
   const response = await fetch(reportUrl)
 
   if (!response.ok) {
-    throw new Error(`Failed to download PDF`)
+    throw new Error("Failed to download PDF")
   }
 
   const arrayBuffer = await response.arrayBuffer()
   const buffer = Buffer.from(arrayBuffer)
-
   const parsed = await pdfParse(buffer)
-
   const text = parsed.text || ""
+  const extractionAssessment = assessExtractionQuality(text)
 
-  const findings = TOPICS.map((item) => {
-    const snippet = extractSnippet(text, item.keywords)
-
-    if (!snippet) {
-      return {
-        topic: item.topic,
-        status: "Not found",
-        evidence: "No relevant evidence found.",
-        confidence: 60,
-      }
-    }
-
-    return {
-      topic: item.topic,
-      status: classify(snippet),
-      evidence: snippet,
-      confidence: 82,
-    }
-  })
+  const findings = FRAMEWORK_REQUIREMENTS.map((requirement) =>
+    classifyRequirement(requirement, text, extractionAssessment)
+  )
 
   return {
     pages: parsed.numpages,
     textLength: text.length,
+    extractionQuality: extractionAssessment.quality,
+    warning: extractionAssessment.warning,
+    extractionDiagnostics: {
+      meaningfulTermCount: extractionAssessment.meaningfulTermCount,
+      fragmented: extractionAssessment.fragmented,
+    },
+    frameworkScores: summarizeFrameworks(findings),
     findings,
   }
 }
@@ -139,14 +790,10 @@ async function analyzePdf(reportUrl: string) {
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url)
-
     const reportUrl = searchParams.get("reportUrl")
 
     if (!reportUrl) {
-      return NextResponse.json(
-        { error: "Missing reportUrl" },
-        { status: 400 }
-      )
+      return NextResponse.json({ error: "Missing reportUrl" }, { status: 400 })
     }
 
     const analysis = await analyzePdf(reportUrl)
