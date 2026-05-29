@@ -10,6 +10,20 @@ export type EvidenceType =
   | "assurance"
   | "materiality"
 
+export type ReuseLevel = "High" | "Medium" | "Low"
+
+export type FrameworkOverlap = {
+  sourceSheet: "Climate" | "Nature"
+  disclosureArea: string
+  subTopic: string
+  reuseLevel: ReuseLevel
+  relatedFrameworks: string[]
+  alignment: Record<string, string>
+  keyDifference: string
+  leapStage?: string
+  outputDeliverable?: string
+}
+
 export type FrameworkRequirement = {
   id: string
   framework: "TCFD" | "CDP" | "TNFD" | "ESRS"
@@ -19,9 +33,218 @@ export type FrameworkRequirement = {
   strongEvidence: string[]
   evidenceTypes: EvidenceType[]
   recommendation: string
+  overlap?: FrameworkOverlap
 }
 
-export const FRAMEWORK_REQUIREMENTS: FrameworkRequirement[] = [
+const FRAMEWORK_OVERLAP_BY_REQUIREMENT_ID: Record<string, FrameworkOverlap> = {
+  "tcfd-governance-board": {
+    sourceSheet: "Climate",
+    disclosureArea: "Governance",
+    subTopic: "Board oversight",
+    reuseLevel: "High",
+    relatedFrameworks: ["ISSB S2", "CDP Climate", "ESRS E1"],
+    alignment: { TCFD: "Required", "ISSB S2": "Required", CDP: "Aligned", "ESRS E1": "Required" },
+    keyDifference: "Fully aligned across frameworks",
+  },
+  "tcfd-governance-management": {
+    sourceSheet: "Climate",
+    disclosureArea: "Governance",
+    subTopic: "Management role",
+    reuseLevel: "High",
+    relatedFrameworks: ["ISSB S2", "CDP Climate", "ESRS E1"],
+    alignment: { TCFD: "Required", "ISSB S2": "Required", CDP: "Aligned", "ESRS E1": "Required" },
+    keyDifference: "Same governance narrative reusable",
+  },
+  "tcfd-strategy-risks-opportunities": {
+    sourceSheet: "Climate",
+    disclosureArea: "Strategy",
+    subTopic: "Climate risks & opportunities",
+    reuseLevel: "High",
+    relatedFrameworks: ["ISSB S2", "CDP Climate", "ESRS E1"],
+    alignment: { TCFD: "Required", "ISSB S2": "Required", CDP: "Aligned", "ESRS E1": "Required" },
+    keyDifference: "Core concept across all",
+  },
+  "tcfd-strategy-scenario-analysis": {
+    sourceSheet: "Climate",
+    disclosureArea: "Strategy",
+    subTopic: "Scenario analysis",
+    reuseLevel: "Medium",
+    relatedFrameworks: ["ISSB S2", "CDP Climate", "ESRS E1"],
+    alignment: { TCFD: "Recommended", "ISSB S2": "Required (enhanced)", CDP: "Partial", "ESRS E1": "Required" },
+    keyDifference: "ISSB/ESRS more prescriptive",
+  },
+  "tcfd-risk-management-process": {
+    sourceSheet: "Climate",
+    disclosureArea: "Risk Management",
+    subTopic: "Risk identification and risk management",
+    reuseLevel: "High",
+    relatedFrameworks: ["ISSB S2", "CDP Climate", "ESRS E1"],
+    alignment: { TCFD: "Required", "ISSB S2": "Required", CDP: "Aligned", "ESRS E1": "Required" },
+    keyDifference: "Fully aligned",
+  },
+  "tcfd-metrics-targets": {
+    sourceSheet: "Climate",
+    disclosureArea: "Metrics",
+    subTopic: "Climate targets",
+    reuseLevel: "High",
+    relatedFrameworks: ["ISSB S2", "CDP Climate", "ESRS E1"],
+    alignment: { TCFD: "Required", "ISSB S2": "Required", CDP: "Aligned", "ESRS E1": "Required" },
+    keyDifference: "Aligned",
+  },
+  "cdp-scope-1": {
+    sourceSheet: "Climate",
+    disclosureArea: "Metrics",
+    subTopic: "Scope 1 emissions",
+    reuseLevel: "High",
+    relatedFrameworks: ["TCFD", "ISSB S2", "ESRS E1"],
+    alignment: { TCFD: "Required", "ISSB S2": "Required", CDP: "Aligned", "ESRS E1": "Required" },
+    keyDifference: "Standardized",
+  },
+  "cdp-scope-2": {
+    sourceSheet: "Climate",
+    disclosureArea: "Metrics",
+    subTopic: "Scope 2 emissions",
+    reuseLevel: "High",
+    relatedFrameworks: ["TCFD", "ISSB S2", "ESRS E1"],
+    alignment: { TCFD: "Required", "ISSB S2": "Required", CDP: "Aligned", "ESRS E1": "Required" },
+    keyDifference: "Standardized",
+  },
+  "cdp-scope-3": {
+    sourceSheet: "Climate",
+    disclosureArea: "Metrics",
+    subTopic: "Scope 3 emissions",
+    reuseLevel: "Medium",
+    relatedFrameworks: ["TCFD", "ISSB S2", "ESRS E1"],
+    alignment: { TCFD: "Encouraged", "ISSB S2": "Required", CDP: "Aligned", "ESRS E1": "Required" },
+    keyDifference: "Completeness needed",
+  },
+  "cdp-targets-progress": {
+    sourceSheet: "Climate",
+    disclosureArea: "Metrics",
+    subTopic: "Climate targets",
+    reuseLevel: "High",
+    relatedFrameworks: ["TCFD", "ISSB S2", "ESRS E1"],
+    alignment: { TCFD: "Required", "ISSB S2": "Required", CDP: "Aligned", "ESRS E1": "Required" },
+    keyDifference: "Aligned",
+  },
+  "tnfd-governance": {
+    sourceSheet: "Nature",
+    disclosureArea: "Governance",
+    subTopic: "Board oversight of nature",
+    reuseLevel: "High",
+    relatedFrameworks: ["CDP Nature", "ESRS E4"],
+    alignment: { TNFD: "Required", CDP: "Aligned", ESRS: "ESRS 2 (GOV-1)" },
+    keyDifference: "Governance aligns across frameworks",
+    leapStage: "Prepare",
+    outputDeliverable: "Governance disclosure",
+  },
+  "tnfd-dependencies-impacts": {
+    sourceSheet: "Nature",
+    disclosureArea: "Strategy",
+    subTopic: "Nature dependencies and impacts",
+    reuseLevel: "Medium",
+    relatedFrameworks: ["CDP Nature", "ESRS E4"],
+    alignment: { TNFD: "Required", CDP: "Partial", ESRS: "ESRS E4" },
+    keyDifference: "TNFD core concept; strong in TNFD and ESRS",
+    leapStage: "Evaluate",
+    outputDeliverable: "Dependency assessment and impact inventory",
+  },
+  "tnfd-risks-opportunities": {
+    sourceSheet: "Nature",
+    disclosureArea: "Strategy",
+    subTopic: "Nature risks & opportunities",
+    reuseLevel: "High",
+    relatedFrameworks: ["CDP Nature", "ESRS E4"],
+    alignment: { TNFD: "Required", CDP: "Aligned", ESRS: "ESRS E4" },
+    keyDifference: "Aligned concept",
+    leapStage: "Assess",
+    outputDeliverable: "Risk & opportunity analysis",
+  },
+  "tnfd-leap-assessment": {
+    sourceSheet: "Nature",
+    disclosureArea: "LEAP",
+    subTopic: "Locate, Evaluate, Assess, Prepare",
+    reuseLevel: "Medium",
+    relatedFrameworks: ["ESRS E4"],
+    alignment: { TNFD: "Required", CDP: "Partial", ESRS: "ESRS E4" },
+    keyDifference: "TNFD-specific assessment method with reusable ESRS nature evidence",
+    leapStage: "Locate/Evaluate/Assess/Prepare",
+    outputDeliverable: "LEAP assessment",
+  },
+  "tnfd-locations-value-chain": {
+    sourceSheet: "Nature",
+    disclosureArea: "Strategy",
+    subTopic: "Location-specific analysis and value chain impacts",
+    reuseLevel: "Low",
+    relatedFrameworks: ["CDP Nature", "ESRS E4"],
+    alignment: { TNFD: "Required", CDP: "Partial", ESRS: "ESRS E4" },
+    keyDifference: "TNFD-specific, ESRS expects site-level detail",
+    leapStage: "Locate",
+    outputDeliverable: "Location risk map and value chain mapping",
+  },
+  "tnfd-metrics-targets": {
+    sourceSheet: "Nature",
+    disclosureArea: "Targets",
+    subTopic: "Nature targets",
+    reuseLevel: "Medium",
+    relatedFrameworks: ["CDP Nature", "ESRS E4"],
+    alignment: { TNFD: "Required", CDP: "Partial", ESRS: "ESRS E4" },
+    keyDifference: "Evolving frameworks",
+    leapStage: "Prepare",
+    outputDeliverable: "Target disclosure",
+  },
+  "esrs-double-materiality": {
+    sourceSheet: "Climate",
+    disclosureArea: "Materiality",
+    subTopic: "Double materiality",
+    reuseLevel: "Low",
+    relatedFrameworks: [],
+    alignment: { TCFD: "Not required", "ISSB S2": "Not required", CDP: "Not required", "ESRS E1": "Required" },
+    keyDifference: "ESRS-only requirement",
+  },
+  "esrs-iro": {
+    sourceSheet: "Nature",
+    disclosureArea: "Strategy",
+    subTopic: "Nature risks & opportunities",
+    reuseLevel: "High",
+    relatedFrameworks: ["TNFD", "CDP Nature"],
+    alignment: { TNFD: "Required", CDP: "Aligned", ESRS: "ESRS E4" },
+    keyDifference: "Aligned concept",
+    leapStage: "Assess",
+    outputDeliverable: "Risk & opportunity analysis",
+  },
+  "esrs-value-chain-boundaries": {
+    sourceSheet: "Nature",
+    disclosureArea: "Strategy",
+    subTopic: "Value chain impacts",
+    reuseLevel: "Medium",
+    relatedFrameworks: ["TNFD", "CDP Nature"],
+    alignment: { TNFD: "Required", CDP: "Partial", ESRS: "ESRS E4" },
+    keyDifference: "Requires value chain analysis",
+    leapStage: "Evaluate",
+    outputDeliverable: "Value chain mapping",
+  },
+  "esrs-metrics-targets": {
+    sourceSheet: "Climate",
+    disclosureArea: "Metrics",
+    subTopic: "Climate targets",
+    reuseLevel: "High",
+    relatedFrameworks: ["TCFD", "ISSB S2", "CDP Climate"],
+    alignment: { TCFD: "Required", "ISSB S2": "Required", CDP: "Aligned", "ESRS E1": "Required" },
+    keyDifference: "Aligned",
+  },
+  "esrs-connected-information": {
+    sourceSheet: "Climate",
+    disclosureArea: "Financials",
+    subTopic: "Climate financial impacts",
+    reuseLevel: "Low",
+    relatedFrameworks: ["TCFD", "ISSB S2", "CDP Climate"],
+    alignment: { TCFD: "Required", "ISSB S2": "Required (quantified)", CDP: "Partial", "ESRS E1": "Required" },
+    keyDifference: "Quantification gap",
+  },
+}
+
+const BASE_FRAMEWORK_REQUIREMENTS: Omit<FrameworkRequirement, "overlap">[] = [
   {
     id: "tcfd-governance-board",
     framework: "TCFD",
@@ -263,3 +486,9 @@ export const FRAMEWORK_REQUIREMENTS: FrameworkRequirement[] = [
     recommendation: "Connect sustainability matters to financial statement effects, including CapEx, OpEx, assets, liabilities, cash flows, and clear cross-references.",
   },
 ]
+
+export const FRAMEWORK_REQUIREMENTS: FrameworkRequirement[] =
+  BASE_FRAMEWORK_REQUIREMENTS.map((requirement) => ({
+    ...requirement,
+    overlap: FRAMEWORK_OVERLAP_BY_REQUIREMENT_ID[requirement.id],
+  }))
