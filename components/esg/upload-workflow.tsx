@@ -123,7 +123,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
   }
 
   const stageResults = [
-    uploadedFile ? `Prepared ${estimatedPages || "uploaded"} pages for review` : "Official report source prepared",
+    uploadedFile ? `Prepared ${estimatedPages || "uploaded"} pages for review` : "Report candidate prepared",
     "Disclosure extraction workflow prepared",
     "Selected frameworks prepared for evaluation",
     "Disclosure completeness review prepared",
@@ -212,8 +212,9 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
           throw new Error(data.error || "Report search failed")
         }
 
+        if (!data.selectedReport) throw new Error("No relevant direct PDF found. Please upload the report manually.")
         setFoundReport(data.selectedReport)
-        setDetectedDocumentType(data.selectedReport?.title || "Official report found")
+        setDetectedDocumentType(data.selectedReport?.title || "Report candidate found")
         setEstimatedPages(0)
       } catch (error) {
         setSearchError(error instanceof Error ? error.message : "Search failed")
@@ -290,7 +291,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
                     <p className="font-medium text-emerald-950">Official report found</p>
                     <p className="mt-1 text-emerald-900">{foundReport.title}</p>
                     <p className="mt-1 text-xs text-emerald-800">
-                      Confidence: {foundReport.sourceConfidence || "Not rated"} • Year:{" "}
+                      Verification: {foundReport.sourceConfidence || "Not verified"} • Year:{" "}
                       {foundReport.year || "Not detected"} • Source:{" "}
                       {foundReport.sourceType || "Report source"}
                     </p>
@@ -544,7 +545,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
               </div>
 
               <p className="text-sm font-semibold text-emerald-950">
-                Report ready for analysis
+                PDF candidate ready for review
               </p>
 
               <p className="mt-2 text-sm text-emerald-900">
@@ -552,7 +553,7 @@ export function UploadWorkflow({ onAnalysisComplete }: UploadWorkflowProps) {
               </p>
 
               <p className="mt-2 text-xs text-emerald-800">
-                This report was found using live web search and ranked against ESG report relevance signals.
+                This candidate was found using live web search. Confirm the publisher and report before analysis.
               </p>
 
               <a
