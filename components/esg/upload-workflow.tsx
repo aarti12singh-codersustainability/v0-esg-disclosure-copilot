@@ -28,13 +28,13 @@ export function UploadWorkflow({onAnalysisComplete}:{onAnalysisComplete:(data:Re
  async function analyze(){
   setError("");setBusy("Extracting document text and assessing evidence…")
   try{
-   let response:Response
-   if(file){if(file.size>4*1024*1024)throw Error("Upload limit is 4 MB. Use a public PDF link for larger reports.");const form=new FormData();form.append("file",file);response=await fetch("/api/analyze-report",{method:"POST",body:form})}
-   else response=await fetch("/api/analyze-report?reportUrl="+encodeURIComponent(url.trim()))
-   const data=await response.json()
-   if(!response.ok||!data.success||!data.findings?.length)throw Error(data.details||data.error||"No usable evidence extracted")
    const names:Record<string,string>={tcfd:"TCFD",cdp:"CDP","esrs-e1":"ESRS",tnfd:"TNFD"}
    const allowed=selected.map(s=>names[s])
+   let response:Response
+   if(file){if(file.size>4*1024*1024)throw Error("Upload limit is 4 MB. Use a public PDF link for larger reports.");const form=new FormData();form.append("file",file);form.append("company",company.trim());form.append("frameworks",allowed.join(","));response=await fetch("/api/analyze-report",{method:"POST",body:form})}
+   else response=await fetch("/api/analyze-report?reportUrl="+encodeURIComponent(url.trim())+"&company="+encodeURIComponent(company.trim())+"&frameworks="+encodeURIComponent(allowed.join(",")))
+   const data=await response.json()
+   if(!response.ok||!data.success||!data.findings?.length)throw Error(data.details||data.error||"No usable evidence extracted")
    data.findings=data.findings.filter((f:{framework:string})=>allowed.includes(f.framework))
    data.frameworkScores=data.frameworkScores?.filter((f:{framework:string})=>allowed.includes(f.framework))
    if(!data.findings.length)throw Error("No findings for the selected frameworks")
@@ -51,6 +51,6 @@ export function UploadWorkflow({onAnalysisComplete}:{onAnalysisComplete:(data:Re
    </CardContent></Card>
    <Card><CardHeader><CardTitle>Provide a source directly</CardTitle></CardHeader><CardContent className="space-y-3"><Input placeholder="Public HTTPS PDF link" value={url} disabled={!!busy} onChange={e=>{setUrl(e.target.value);setFile(null)}}/><p className="text-xs text-muted-foreground">Or upload a PDF up to 4 MB. Public PDF downloads support up to 25 MB.</p><Input type="file" accept=".pdf,application/pdf" disabled={!!busy} onChange={e=>{setFile(e.target.files?.[0]||null);setUrl("")}}/>{file&&<p className="text-sm">{file.name}</p>}</CardContent></Card>
   </div>
-  <Card className="self-start"><CardHeader><CardTitle>Assess selected evidence</CardTitle></CardHeader><CardContent className="space-y-4"><p className="text-sm text-muted-foreground">Prototype rule-based screening of selected requirements, not a compliance opinion. ISSB S2 assessment is not yet implemented.</p>{frameworks.map(([id,name])=><label key={id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selected.includes(id)} disabled={!!busy} onChange={()=>setSelected(s=>s.includes(id)?s.filter(v=>v!==id):[...s,id])}/>{name}</label>)}<Button className="w-full" disabled={!!busy||(!file&&!url.trim())||!selected.length} onClick={()=>void analyze()}>Analyze selected PDF</Button>{busy&&<p role="status" className="text-sm">{busy}</p>}{error&&<p role="alert" className="text-sm text-red-600">{error}</p>}</CardContent></Card>
+  <Card className="self-start"><CardHeader><CardTitle>Assess selected evidence</CardTitle></CardHeader><CardContent className="space-y-4"><p className="text-sm text-muted-foreground">Contextual assessment when enabled; otherwise evidence screening. Not a compliance opinion. Use public documents only. ISSB S2 assessment is not yet implemented.</p>{frameworks.map(([id,name])=><label key={id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selected.includes(id)} disabled={!!busy} onChange={()=>setSelected(s=>s.includes(id)?s.filter(v=>v!==id):[...s,id])}/>{name}</label>)}<Button className="w-full" disabled={!!busy||(!file&&!url.trim())||!selected.length} onClick={()=>void analyze()}>Analyze selected PDF</Button>{busy&&<p role="status" className="text-sm">{busy}</p>}{error&&<p role="alert" className="text-sm text-red-600">{error}</p>}</CardContent></Card>
  </div>
 }
