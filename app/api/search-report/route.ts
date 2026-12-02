@@ -327,38 +327,25 @@ export async function GET(request: Request) {
       )
     }
 
-    const query = `"${company}" latest official sustainability report ESG report impact report environmental report annual report PDF`
-
-    const response = await fetch("https://api.tavily.com/search", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        query,
-        search_depth: "advanced",
-        max_results: 16,
-        include_answer: false,
-        include_raw_content: false,
-      }),
-    })
-
-    if (!response.ok) {
-      const errorText = await response.text()
-
-      return NextResponse.json(
-        {
-          error: "Tavily search failed",
-          details: errorText,
-        },
-        { status: response.status }
-      )
-    }
-
-    const data = await response.json()
-    const rawResults: TavilyResult[] = data.results || []
-
+    if (company.length > 180) return NextResponse.json({error:"Company name too long"},{status:400})
+    const yearNow = new Date().getUTCFullYear()
+    const queries = [
+      `"${company}" environmental progress sustainability impact report ${yearNow} ${yearNow-1} PDF`,
+      `"${company}" corporate responsibility ESG sustainability report filetype:pdf`,
+      `"${company}" sustainability reporting disclosures annual report investor relations`,
+    ]
+    const searches = await Promise.allSettled(queries.map(async query => {
+      const response = await fetch("https://api.tavily.com/search", {
+        method:"POST", headers:{"Content-Type":"application/json",Authorization:`Bearer ${apiKey}`},
+        body:JSON.stringify({query,search_depth:"advanced",max_results:12,include_answer:false,include_raw_content:false}),
+        signal:AbortSignal.timeout(25000)
+      })
+      if (!response.ok) throw new Error("Search provider returned "+response.status)
+      const data=await response.json()
+      return (data.results || []) as TavilyResult[]
+    }))
+    if(searches.every(s=>s.status==="rejected")) return NextResponse.json({error:"Report search provider unavailable. Try again or upload a document."},{status:502})
+    const rawResults = Array.from(new Map(searches.flatMap(s=>s.status==="fulfilled"?s.value:[]).filter(s=>s.url).map(s=>[s.url,s])).values())
     const rankedResults = rawResults
       .map((result) => {
         const year = getYear(`${result.title || ""} ${result.url || ""}`)
@@ -376,7 +363,7 @@ export async function GET(request: Request) {
           companyMatched: companyMatch.hasCompany && (companyMatch.titleHasCompany || companyMatch.urlHasCompany),
           pdfCandidate,
           sourceType:
-            result.url?.toLowerCase().includes(".pdf")
+            pdfCandidate
               ? "PDF report"
               : "Web page",
           sourceConfidence:
@@ -386,25 +373,24 @@ export async function GET(request: Request) {
       .filter(
         (result) =>
           result.url &&
-          result.pdfCandidate &&
           hasCorporateReportSignal(`${result.title} ${result.url}`) &&
           !hasNarrowDocumentSignal(result.title, result.url) &&
           result.companyMatched &&
           !isBlocked(result.url) &&
           result.score > 0
       )
-      .map(({ companyMatched, pdfCandidate, ...result }) => result)
-      .sort((a, b) => b.score - a.score)
+      .sort((a,b) => Number(b.pdfCandidate)-Number(a.pdfCandidate) || (b.year || 0)-(a.year || 0) || b.score-a.score)
+      .map(({companyMatched,pdfCandidate,...result})=>result)
 
-    const selectedReport = rankedResults[0] || null
+    const selectedReport = rankedResults.find(r=>r.sourceType==="PDF report") || null
 
     return NextResponse.json({
       success: true,
       company,
       selectedReport,
-      results: rankedResults.slice(0, 5),
+      results: rankedResults.slice(0, 12),
       note:
-        "Results are ranked to prioritize latest official company ESG, sustainability, environmental, annual, and impact report disclosures.",
+        "Unverified search candidates; confirm company, publisher and reporting period before analysis.",
     })
   } catch (error) {
     return NextResponse.json(
