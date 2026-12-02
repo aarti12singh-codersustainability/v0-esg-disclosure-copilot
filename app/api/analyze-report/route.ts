@@ -5,7 +5,9 @@ import {
   type FrameworkRequirement,
 } from "@/lib/framework-db"
 
-const pdfParse = require("pdf-parse")
+import { resolve4 } from "node:dns/promises"
+import { get } from "node:https"
+const pdfParse = require("pdf-parse/lib/pdf-parse.js")
 
 export const runtime = "nodejs"
 
@@ -889,15 +891,32 @@ function buildAnalyzableText(parsedText: string, pageTexts: string[]) {
   }
 }
 
-async function analyzePdf(reportUrl: string) {
-  const response = await fetch(reportUrl)
-
-  if (!response.ok) {
-    throw new Error("Failed to download PDF")
-  }
-
-  const arrayBuffer = await response.arrayBuffer()
-  const buffer = Buffer.from(arrayBuffer)
+function publicAddress(ip:string) {
+  const [a,b,c] = ip.split(".").map(Number)
+  return a>0 && a<224 && a!==10 && a!==127 && !(a===100&&b>=64&&b<=127) && !(a===169&&b===254) && !(a===172&&b>=16&&b<=31) && !(a===192&&(b===0||b===168||(b===88&&c===99))) && !(a===198&&(b===18||b===19||(b===51&&c===100))) && !(a===203&&b===0&&c===113)
+}
+async function downloadPdf(raw:string, depth=0):Promise<Buffer> {
+  const u=new URL(raw)
+  if(u.protocol!=="https:"||u.username||u.password||(u.port&&u.port!=="443")||depth>3||! /^[a-z0-9.-]+$/i.test(u.hostname)) throw new Error("Only public HTTPS PDF URLs are supported")
+  const addresses=await resolve4(u.hostname)
+  if(!addresses.length||addresses.some(a=>!publicAddress(a))) throw new Error("Non-public source blocked")
+  return new Promise((resolve,reject)=>{
+    const req=get({hostname:addresses[0],servername:u.hostname,port:443,path:u.pathname+u.search,headers:{Host:u.host,Accept:"application/pdf","User-Agent":"ESG-Copilot/1.0"},timeout:20000},res=>{
+      if(res.statusCode && res.statusCode>=300&&res.statusCode<400&&res.headers.location){res.resume();downloadPdf(new URL(res.headers.location,u).href,depth+1).then(resolve,reject);return}
+      if(res.statusCode!==200){res.resume();reject(new Error("Source download failed: "+res.statusCode));return}
+      const chunks:Buffer[]=[];let size=0
+      res.on("data",(chunk:Buffer)=>{size+=chunk.length;if(size>25*1024*1024){req.destroy(new Error("PDF exceeds 25 MB download limit"));return}chunks.push(chunk)})
+      res.on("end",()=>resolve(Buffer.concat(chunks)))
+      res.on("error",reject)
+    })
+    const timer=setTimeout(()=>req.destroy(new Error("PDF download timed out")),25000)
+    req.on("close",()=>clearTimeout(timer))
+    req.on("timeout",()=>req.destroy(new Error("PDF download timed out")))
+    req.on("error",reject)
+  })
+}
+async function analyzePdf(buffer:Buffer) {
+  if(!buffer.subarray(0,1024).includes(Buffer.from("%PDF-"))) throw new Error("Source is not a PDF. Download the actual report and upload it.")
   const pageTexts: string[] = []
   const parsed = await pdfParse(buffer, {
     pagerender: async (pageData: any) => {
@@ -916,6 +935,7 @@ async function analyzePdf(reportUrl: string) {
     },
   })
   const { text, pageRanges } = buildAnalyzableText(parsed.text || "", pageTexts)
+  if (text.trim().length < 200) throw new Error("Insufficient extracted text. A scanned PDF may require OCR.")
   const extractionAssessment = assessExtractionQuality(text)
 
   const findings = FRAMEWORK_REQUIREMENTS.map((requirement) =>
@@ -945,7 +965,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "Missing reportUrl" }, { status: 400 })
     }
 
-    const analysis = await analyzePdf(reportUrl)
+    const analysis = await analyzePdf(await downloadPdf(reportUrl))
 
     return NextResponse.json({
       success: true,
@@ -961,4 +981,13 @@ export async function GET(request: Request) {
       { status: 500 }
     )
   }
+}
+
+export async function POST(request:Request) {
+  try {
+    const form=await request.formData()
+    const file=form.get("file")
+    if(!(file instanceof File)||file.size>4*1024*1024) return NextResponse.json({error:"Upload a PDF up to 4 MB, or use a public PDF URL."},{status:400})
+    return NextResponse.json({success:true,...await analyzePdf(Buffer.from(await file.arrayBuffer()))})
+  }catch(error){return NextResponse.json({error:error instanceof Error?error.message:"PDF analysis failed"},{status:422})}
 }
