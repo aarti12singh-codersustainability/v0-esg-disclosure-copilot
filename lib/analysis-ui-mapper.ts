@@ -40,6 +40,9 @@ export type AnalysisFinding = {
 
 export type ReportAnalysis = {
   success?: boolean
+  assessmentMode?: "contextual" | "screening"
+  assessmentNotice?: string
+  assessedIds?: string[]
   reportUrl?: string
   pages?: number
   textLength?: number
