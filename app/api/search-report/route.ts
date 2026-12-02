@@ -8,6 +8,9 @@ type TavilyResult = {
 }
 
 const BLOCKED_DOMAINS = [
+  "reportscout.com",
+  "reportscout.io",
+  "annualreports.com",
   "scribd.com",
   "linkedin.com",
   "youtube.com",
@@ -100,8 +103,9 @@ function getYears(text: string) {
 
 function getYear(text: string): number | null {
   const years = getYears(text)
-  if (!years.length) return null
-  return Math.max(...years)
+  const plausible = years.filter(year => year <= new Date().getUTCFullYear())
+  if (!plausible.length) return null
+  return Math.max(...plausible)
 }
 
 function normalizeCompany(value: string) {
@@ -357,9 +361,10 @@ export async function GET(request: Request) {
 
     const rankedResults = rawResults
       .map((result) => {
-        const text = `${result.title || ""} ${result.url || ""} ${result.content || ""}`
-        const year = getYear(text)
+        const year = getYear(`${result.title || ""} ${result.url || ""}`)
         const score = scoreResult(result, company)
+        let pdfCandidate = false
+        try { const u = new URL(result.url || ""); pdfCandidate = u.protocol === "https:" && /\.pdf$/i.test(u.pathname) } catch {}
         const companyMatch = companyMatchFor(result, company)
 
         return {
@@ -368,27 +373,27 @@ export async function GET(request: Request) {
           content: result.content || "",
           year,
           score,
-          companyMatched: companyMatch.hasCompany,
+          companyMatched: companyMatch.hasCompany && (companyMatch.titleHasCompany || companyMatch.urlHasCompany),
+          pdfCandidate,
           sourceType:
             result.url?.toLowerCase().includes(".pdf")
               ? "PDF report"
               : "Web page",
           sourceConfidence:
-            score >= 240
-              ? "High"
-              : score >= 130
-                ? "Medium"
-                : "Low",
+            "Unverified candidate",
         }
       })
       .filter(
         (result) =>
           result.url &&
+          result.pdfCandidate &&
+          hasCorporateReportSignal(`${result.title} ${result.url}`) &&
+          !hasNarrowDocumentSignal(result.title, result.url) &&
           result.companyMatched &&
           !isBlocked(result.url) &&
           result.score > 0
       )
-      .map(({ companyMatched, ...result }) => result)
+      .map(({ companyMatched, pdfCandidate, ...result }) => result)
       .sort((a, b) => b.score - a.score)
 
     const selectedReport = rankedResults[0] || null
