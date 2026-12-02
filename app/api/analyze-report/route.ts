@@ -469,7 +469,7 @@ function findEvidenceWindows(
 ) {
   const readableText = text.replace(/\s+/g, " ").trim()
   const searchableText = normalizeText(readableText)
-  const terms = allSearchTerms(requirement)
+  const terms = unique([...requirement.keywords, ...requirement.strongEvidence]).filter(term => normalizeText(term).split(' ').length >= 2)
   const ranges: Array<{ start: number; end: number; terms: string[] }> = []
 
   for (const term of terms) {
@@ -503,8 +503,9 @@ function findEvidenceWindows(
         pages,
       }
     })
-    .filter((window) => window.score > 0)
+    .filter((window) => window.score >= 24 && countMatches(normalizeText(window.snippet), requirement.keywords) >= 1)
     .sort((a, b) => b.score - a.score)
+    .filter((window, i, sorted) => !sorted.slice(0,i).some(prior => Math.abs(prior.start-window.start)<180))
     .slice(0, 5)
 }
 
