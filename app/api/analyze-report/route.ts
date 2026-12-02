@@ -479,8 +479,8 @@ function findEvidenceWindows(
 
     while (index !== -1 && hitsForTerm < 40 && ranges.length < 600) {
       ranges.push({
-        start: Math.max(0, index - 450),
-        end: Math.min(readableText.length, index + normalizedTerm.length + 950),
+        start: Math.max(0, index - 160),
+        end: Math.min(readableText.length, index + normalizedTerm.length + 360),
         terms: [term],
       })
 
@@ -489,22 +489,7 @@ function findEvidenceWindows(
     }
   }
 
-  const mergedRanges = ranges
-    .sort((a, b) => a.start - b.start)
-    .reduce<Array<{ start: number; end: number; terms: string[] }>>((merged, range) => {
-      const previous = merged[merged.length - 1]
-
-      if (previous && range.start <= previous.end) {
-        previous.end = Math.max(previous.end, range.end)
-        previous.terms = unique([...previous.terms, ...range.terms])
-      } else {
-        merged.push({ ...range, terms: unique(range.terms) })
-      }
-
-      return merged
-    }, [])
-
-  return mergedRanges
+  return ranges
     .map<EvidenceWindow>((range) => {
       const snippet = readableText.slice(range.start, range.end).trim()
       const pages = pagesForRange(range.start, range.end, pageRanges)
@@ -795,21 +780,9 @@ function classifyRequirement(
   const strongEvidenceMatches = countMatches(normalizeText(combinedEvidence), requirement.strongEvidence)
   const hasSubstantiveEvidence = requirement.evidenceTypes.some((evidenceType) => flags[evidenceType])
 
-  // Classification separates relevance from sufficiency so a keyword hit can never become Met by itself.
-  let status: ClassificationStatus
-
-  if (flags.negativeDisclosure) {
-    status = "Negative / withdrawn"
-  } else if (flags.futureIntent && !hasMetEvidence(requirement, flags, strongEvidenceMatches)) {
-    status = "Future intent"
-  } else if (hasMetEvidence(requirement, flags, strongEvidenceMatches)) {
-    status = "Met"
-  } else if (hasSubstantiveEvidence || strongEvidenceMatches > 0 || bestScore >= 35) {
-    status = "Partial"
-  } else {
-    status = "Mentioned only"
-  }
-
+  // Retrieval heuristics cannot establish compliance or company-specific attribution.
+  // All retrieved text must be reviewed against the underlying requirement.
+  const status: ClassificationStatus = extractionAssessment.quality === "low" ? "Extraction unclear" : "Mentioned only"
   const score = statusScore(status, bestScore, extractionAssessment.quality)
 
   return {
@@ -827,7 +800,7 @@ function classifyRequirement(
     sourceEvidence,
     evidenceQuotes: sourceEvidence.map((item) => item.quote),
     pageRef: primaryPageRef,
-    reasoning: buildReasoning(status, requirement, matchedSignals, missingElements),
+    reasoning: "Potentially relevant text retrieved by keyword screening. Confirm company attribution, reporting period and requirement-specific sufficiency before assigning a status.",
     recommendation: buildRecommendation(requirement, status, missingElements),
     matchedSignals,
     missingElements,
