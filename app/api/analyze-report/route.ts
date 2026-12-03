@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto"
 import { NextResponse } from "next/server"
 import {
   FRAMEWORK_REQUIREMENTS,
@@ -972,27 +971,7 @@ async function analyzePdf(buffer:Buffer, company:string, selected:string[]) {
   }
 }
 
-async function authorizeAI(request:Request) {
-  if(process.env.ESG_AI_ENABLED!=="true") return null
-  const url=process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL
-  const token=process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN
-  if(!url||!token||!process.env.AI_GATEWAY_API_KEY) return NextResponse.json({error:"Public AI quota is not configured yet."},{status:503})
-  const day=new Date().toISOString().slice(0,10)
-  const ip=(request.headers.get("x-vercel-forwarded-for")||"unknown").split(",")[0].trim()
-  const visitor=createHash("sha256").update(ip).digest("hex")
-  const script="local g=tonumber(redis.call('GET',KEYS[1]) or '0'); local v=tonumber(redis.call('GET',KEYS[2]) or '0'); if g>=20 then return -1 end; if v>=10 then return 0 end; redis.call('INCR',KEYS[1]); redis.call('EXPIRE',KEYS[1],172800); redis.call('INCR',KEYS[2]); redis.call('EXPIRE',KEYS[2],172800); return 1"
-  try {
-    const response=await fetch(url,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(["EVAL",script,"2","esg:global:"+day,"esg:visitor:"+day+":"+visitor]),signal:AbortSignal.timeout(5000),cache:"no-store"})
-    if(!response.ok)throw Error("quota unavailable")
-    const data=await response.json()
-    if(data.result===0||data.result===-1)return NextResponse.json({error:data.result===0?"Your 10 daily analysis attempts are used. Resets at midnight UTC.":"The public portfolio has reached its 20 daily analysis attempts. Resets at midnight UTC."}, {status:429})
-    if(data.result!==1)throw Error("quota unavailable")
-    return null
-  }catch{return NextResponse.json({error:"Public AI quota service unavailable. No AI request was sent."},{status:503})}
-}
-
 export async function GET(request: Request) {
-  const denied=await authorizeAI(request);if(denied)return denied
   try {
     const { searchParams } = new URL(request.url)
     const reportUrl = searchParams.get("reportUrl")
@@ -1020,7 +999,6 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request:Request) {
-  const denied=await authorizeAI(request);if(denied)return denied
   try {
     const form=await request.formData()
     const file=form.get("file")
