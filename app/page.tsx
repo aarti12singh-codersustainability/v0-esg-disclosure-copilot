@@ -1,308 +1,52 @@
 "use client"
+import {useState} from "react"
+import {Header} from "@/components/esg/header"
+import {UploadWorkflow} from "@/components/esg/upload-workflow"
+import {RequirementLibrary} from "@/components/esg/requirement-library"
+import {Button} from "@/components/ui/button"
+import {Card,CardContent,CardHeader,CardTitle,CardDescription} from "@/components/ui/card"
+import {Badge} from "@/components/ui/badge"
+import {CheckCircle2,FileText,Search,Layers,Download,ExternalLink,AlertCircle,ChevronDown} from "lucide-react"
+import type {ReportAnalysis,AnalysisFinding} from "@/lib/analysis-ui-mapper"
+type Result={company:string;frameworks:string[];file:File;documentType:string;pages:number;analysis?:ReportAnalysis}
+type Review="Supported"|"Partial"|"Not supported"|"Needs review"
+export default function ESGDashboard(){
+ const [tab,setTab]=useState("dashboard")
+ const [result,setResult]=useState<Result|null>(null)
+ const [reviews,setReviews]=useState<Record<string,Review>>({})
+ const [framework,setFramework]=useState("All")
+ const [query,setQuery]=useState("")
+ const [filter,setFilter]=useState("All")
+ const analysis=result?.analysis
+ const findings=analysis?.findings||[]
+ const hasEvidence=(f:AnalysisFinding)=>!!f.sourceEvidence?.length
+ const aiAssessed=(f:AnalysisFinding)=>analysis?.assessedIds?.includes(f.id)===true
+ const evaluated=findings.filter(f=>aiAssessed(f)||(reviews[f.id]&&reviews[f.id]!=="Needs review")).length
+ const status=(f:AnalysisFinding)=>reviews[f.id]||(aiAssessed(f)?f.status==="Met"?"Supported":f.status==="Partial"?"Partial":f.status==="Not found"?"Not found":f.status==="Mentioned only"?"Mentioned only":"Needs review":f.status==="Extraction unclear"?"Extraction unclear":"Not assessed")
+ const groups=Array.from(new Set(findings.map(f=>f.framework)))
+ const reviewed=findings.filter(f=>reviews[f.id]&&reviews[f.id]!=="Needs review").length
+ const supported=findings.filter(f=>status(f)==="Supported").length
+ const retrieved=findings.filter(hasEvidence).length
+ const priorities=findings.filter(f=>status(f)!=="Supported").sort((a,b)=>Number(status(b)==="Partial")-Number(status(a)==="Partial")||Number(aiAssessed(b))-Number(aiAssessed(a)))
+ const reuse=findings.filter(f=>hasEvidence(f)&&aiAssessed(f)&&["Supported","Partial"].includes(status(f))&&(f.relatedFrameworks||[]).length>0)
+ const visible=findings.filter(f=>(framework==="All"||f.framework===framework)&&(filter==="All"||status(f)===filter)&&(!query||[f.requirement,f.pillar,f.evidence].join(" ").toLowerCase().includes(query.toLowerCase())))
+ const tone=(s:string)=>s==="Supported"?"bg-green-100 text-green-800":s==="Partial"||s==="Needs review"?"bg-amber-100 text-amber-900":s==="Not supported"||s==="Not found"?"bg-red-50 text-red-800":"bg-slate-100 text-slate-700"
+ function reset(){setResult(null);setReviews({});setFramework("All");setFilter("All");setQuery("");setTab("dashboard")}
+ function exportJson(){if(!analysis)return;const blob=new Blob([JSON.stringify({company:result?.company,document:result?.documentType,method:analysis.assessmentMode==="contextual"?"Contextual AI screening with optional human review":"Rule-based retrieval with manual review",analysis,reviewDecisions:reviews},null,2)],{type:"application/json"});const u=URL.createObjectURL(blob);const a=document.createElement("a");a.href=u;a.download="disclosure-evidence.json";a.click();URL.revokeObjectURL(u)}
+ function pageLink(ref?:string){const n=ref?.match(/\d+/)?.[0];return analysis?.reportUrl&&n?analysis.reportUrl.split("#")[0]+"#page="+n:undefined}
+ function evidence(f:AnalysisFinding){return <div className="space-y-3">{aiAssessed(f)&&<div className="rounded-md bg-emerald-50/60 border border-emerald-200 p-3 text-sm text-foreground"><p className="font-semibold mb-1">AI evidence interpretation</p><p>{f.reasoning}</p></div>}{(f.missingElements?.length||0)>0&&status(f)!=="Supported"&&<div className="text-sm"><strong>Details to verify</strong><ul className="list-disc pl-5 mt-1 space-y-1">{(f.missingElements||[]).map((m,i)=><li key={i}>{m}</li>)}</ul></div>}{f.sourceEvidence?.length?<details className="rounded border p-3"><summary className="cursor-pointer text-sm font-medium">Original source excerpts ({f.sourceEvidence.length}) · PDF {f.sourceEvidence.length===1?"page":"pages"} {Array.from(new Set(f.sourceEvidence.flatMap(e=>e.pages||[]))).join(", ")||"unavailable"}</summary><div className="space-y-2 mt-3">{f.sourceEvidence.map((e,i)=><blockquote key={i} className="rounded-md border-l-2 border-emerald-500 bg-muted/40 p-3 text-sm leading-relaxed">{e.quote}<div className="mt-2 text-xs text-muted-foreground">{pageLink(e.pageRef)?<a className="underline inline-flex items-center gap-1" href={pageLink(e.pageRef)} target="_blank" rel="noreferrer">PDF page {e.pageRef} <ExternalLink className="h-3 w-3"/></a>:e.pageRef?"PDF page "+e.pageRef:"Page unavailable"}</div></blockquote>)}</div></details>:<p className="text-sm text-muted-foreground">No evidence retained for this item. Search other relevant disclosures; absence here is not proof of omission.</p>}{f.recommendation&&status(f)!=="Supported"&&<p className="text-sm"><strong>Next step: </strong>{f.recommendation}</p>}{!aiAssessed(f)&&<p className="text-xs text-muted-foreground">Not contextually assessed; human validation required.</p>}</div>}
 
-import React, { useEffect, useState } from "react"
-import { Header } from "@/components/esg/header"
-import { UploadWorkflow } from "@/components/esg/upload-workflow"
-import { ReportCard } from "@/components/esg/report-card"
-import { FrameworkScores } from "@/components/esg/framework-scores"
-import { EvidenceTable } from "@/components/esg/evidence-table"
-import { AIIntelligenceSection } from "@/components/esg/ai-intelligence-section"
-import { AIWorkflowSection } from "@/components/esg/ai-workflow-section"
-import { StrongestDisclosures, MissingGaps } from "@/components/esg/disclosures-section"
-import { RecommendedActions } from "@/components/esg/recommended-actions"
-import { ExportButtons } from "@/components/esg/export-buttons"
-import { RequirementLibrary } from "@/components/esg/requirement-library"
-import { mapAnalysisToDashboard, type ReportAnalysis } from "@/lib/analysis-ui-mapper"
-
-// Mock data for demonstration - used only before live report analysis is available.
-const mockFrameworkScores = [
-  { id: "tcfd", name: "TCFD", score: 78, readiness: "strong" as const, disclosures: 9, totalRequirements: 11 },
-  { id: "issb-s2", name: "ISSB S2", score: 64, readiness: "partial" as const, disclosures: 12, totalRequirements: 18 },
-  { id: "cdp", name: "CDP Climate", score: 71, readiness: "strong" as const, disclosures: 39, totalRequirements: 55 },
-  { id: "esrs-e1", name: "ESRS E1", score: 48, readiness: "early" as const, disclosures: 19, totalRequirements: 40 },
-  { id: "tnfd", name: "TNFD", score: 26, readiness: "limited" as const, disclosures: 4, totalRequirements: 16 },
-]
-
-const mockEvidenceItems = [
-  { id: "1", framework: "TCFD", requirement: "Governance: Board oversight of climate risks", status: "met" as const, evidence: "Board ESG Committee oversees climate strategy quarterly with documented minutes", pageRef: "12", gap: undefined, recommendedFix: undefined },
-  { id: "2", framework: "TCFD", requirement: "Strategy: Climate scenarios analysis", status: "partial" as const, evidence: "2C scenario analyzed with financial impacts", pageRef: "34", gap: "1.5C scenario not included", recommendedFix: "Add IEA Net Zero 2050 scenario analysis" },
-  { id: "3", framework: "ISSB S2", requirement: "Scope 3 emissions disclosure", status: "missing" as const, evidence: undefined, pageRef: undefined, gap: "No Scope 3 categories quantified", recommendedFix: "Implement Scope 3 calculation methodology starting with Category 1 & 11" },
-  { id: "4", framework: "CDP", requirement: "Science-based targets commitment", status: "met" as const, evidence: "SBTi validated near-term targets for 2030 aligned with 1.5C", pageRef: "8", gap: undefined, recommendedFix: undefined },
-  { id: "5", framework: "ESRS E1", requirement: "Climate transition plan", status: "partial" as const, evidence: "High-level net-zero roadmap published", pageRef: "45", gap: "Missing detailed milestones and CapEx allocation", recommendedFix: "Develop granular transition plan with interim targets and capital allocation" },
-  { id: "6", framework: "TNFD", requirement: "Nature-related dependencies mapping", status: "missing" as const, evidence: undefined, pageRef: undefined, gap: "No systematic assessment of ecosystem dependencies", recommendedFix: "Conduct LEAP analysis across priority operating locations" },
-  { id: "7", framework: "TCFD", requirement: "Physical risk assessment", status: "met" as const, evidence: "Asset-level chronic and acute physical risk analysis completed", pageRef: "52", gap: undefined, recommendedFix: undefined },
-  { id: "8", framework: "ISSB S2", requirement: "Internal carbon pricing mechanism", status: "met" as const, evidence: "$85/tCO2e shadow price applied to investment decisions", pageRef: "28", gap: undefined, recommendedFix: undefined },
-  { id: "9", framework: "ESRS E1", requirement: "GHG reduction targets", status: "met" as const, evidence: "42% reduction target by 2030 from 2019 baseline", pageRef: "22", gap: undefined, recommendedFix: undefined },
-  { id: "10", framework: "TNFD", requirement: "Nature-related risks disclosure", status: "partial" as const, evidence: "Water stress mentioned in risk factors", pageRef: "67", gap: "No biodiversity or land-use change assessment", recommendedFix: "Expand to cover full range of nature-related risks per TNFD guidance" },
-]
-
-const mockStrongestDisclosures = [
-  { id: "1", title: "Comprehensive Scope 1 & 2 Emissions Reporting", description: "Detailed GHG inventory with third-party verification, including breakdown by region and business unit with year-over-year trend analysis.", framework: "CDP", confidence: 95, pageRef: "24-28" },
-  { id: "2", title: "Board-Level Climate Governance", description: "Clear documentation of ESG Committee structure, meeting frequency, and decision-making authority for climate-related matters.", framework: "TCFD", confidence: 92, pageRef: "12-15" },
-  { id: "3", title: "Science-Based Targets Initiative Alignment", description: "Validated near-term and long-term targets aligned with 1.5C pathway, with clear interim milestones and progress tracking.", framework: "ISSB S2", confidence: 88, pageRef: "8-10" },
-  { id: "4", title: "Physical Risk Assessment Methodology", description: "Robust asset-level analysis of chronic and acute physical risks using multiple climate scenarios.", framework: "TCFD", confidence: 85, pageRef: "52-58" },
-]
-
-const mockMissingGaps = [
-  { id: "1", title: "Scope 3 Category 11 Emissions", description: "Use of sold products emissions not quantified - critical for understanding full value chain impact.", framework: "ISSB S2", impact: "high" as const, suggestion: "Implement product lifecycle assessment methodology and engage with customers for usage data." },
-  { id: "2", title: "Nature-Related Dependencies Mapping", description: "No systematic assessment of dependencies on ecosystem services across operations.", framework: "TNFD", impact: "high" as const, suggestion: "Conduct LEAP (Locate, Evaluate, Assess, Prepare) analysis starting with priority locations." },
-  { id: "3", title: "Just Transition Considerations", description: "Limited disclosure on workforce implications of climate transition strategy.", framework: "ESRS E1", impact: "medium" as const, suggestion: "Develop and disclose just transition framework including reskilling programs and stakeholder engagement." },
-  { id: "4", title: "1.5C Scenario Analysis", description: "Climate scenario analysis limited to 2C pathway, missing alignment with Paris Agreement ambition.", framework: "TCFD", impact: "medium" as const, suggestion: "Extend scenario analysis to include IEA Net Zero 2050 and NGFS orderly transition scenarios." },
-]
-
-const mockExtractions = [
-  { id: "1", title: "Climate Governance", status: "met" as const, evidence: "Board ESG Committee oversees climate strategy quarterly with documented governance structure and decision-making authority.", pageRef: "12-15", confidence: 94, frameworks: ["TCFD", "ISSB S2"] },
-  { id: "2", title: "Scope 1-2 Emissions", status: "met" as const, evidence: "Comprehensive GHG inventory with third-party verification covering all operational boundaries. Scope 1: 125,000 tCO2e, Scope 2: 89,000 tCO2e.", pageRef: "24-28", confidence: 97, frameworks: ["CDP", "ISSB S2", "ESRS E1"] },
-  { id: "3", title: "Climate Targets", status: "met" as const, evidence: "SBTi validated near-term targets: 42% reduction by 2030 from 2019 baseline, aligned with 1.5C pathway.", pageRef: "8-10", confidence: 92, frameworks: ["CDP", "TCFD", "ISSB S2"] },
-  { id: "4", title: "Scenario Analysis", status: "partial" as const, evidence: "2C scenario analysis completed with financial impact quantification. Physical and transition risks assessed.", pageRef: "34-42", confidence: 78, frameworks: ["TCFD", "ISSB S2"] },
-  { id: "5", title: "Transition Plan", status: "partial" as const, evidence: "High-level net-zero roadmap with 2050 commitment. General milestones outlined without granular capital allocation.", pageRef: "45-48", confidence: 72, frameworks: ["ESRS E1", "TCFD"] },
-  { id: "6", title: "Climate Risks", status: "met" as const, evidence: "Asset-level physical risk mapping across all facilities. Chronic and acute risks quantified with financial materiality assessment.", pageRef: "52-58", confidence: 89, frameworks: ["TCFD", "ISSB S2"] },
-  { id: "7", title: "Supplier Engagement", status: "partial" as const, evidence: "Top 50 suppliers engaged on climate disclosure. Limited coverage of full supply chain emissions.", pageRef: "62-64", confidence: 68, frameworks: ["CDP", "ISSB S2"] },
-]
-
-const mockGapRecommendations = [
-  { id: "1", title: "No quantified climate scenario analysis for 1.5C pathway", status: "partial" as const, affectedFrameworks: ["ISSB S2", "TCFD", "ESRS E1"], aiReasoning: "The report includes 2C scenario analysis but lacks the 1.5C pathway required by updated TCFD guidance and mandatory under ISSB S2. This creates a compliance gap as regulators increasingly expect Paris-aligned scenario modeling.", recommendation: "Extend scenario analysis to include IEA Net Zero 2050 and NGFS orderly transition scenarios with quantified financial impacts." },
-  { id: "2", title: "Scope 3 emissions not systematically disclosed", status: "missing" as const, affectedFrameworks: ["ISSB S2", "CDP", "ESRS E1"], aiReasoning: "No Scope 3 categories are quantified in the report. ISSB S2 requires disclosure of material Scope 3 categories, and CDP scoring heavily weights Scope 3 completeness. Category 11 (Use of Sold Products) is likely material given the company's product portfolio.", recommendation: "Implement Scope 3 calculation methodology starting with Category 1 (Purchased Goods) and Category 11 (Use of Sold Products) using spend-based and product lifecycle approaches." },
-  { id: "3", title: "Nature-related dependencies not assessed", status: "missing" as const, affectedFrameworks: ["TNFD"], aiReasoning: "The report mentions water stress in risk factors but lacks systematic assessment of ecosystem dependencies. TNFD requires companies to identify and assess nature-related dependencies, impacts, risks, and opportunities using the LEAP approach.", recommendation: "Conduct TNFD LEAP (Locate, Evaluate, Assess, Prepare) analysis across priority operating locations to identify nature dependencies and impacts." },
-  { id: "4", title: "Transition plan lacks detailed milestones", status: "partial" as const, affectedFrameworks: ["ESRS E1", "TCFD"], aiReasoning: "While a high-level net-zero roadmap exists, the transition plan lacks the granular interim targets, capital expenditure allocation, and technology pathway details required by ESRS E1-1 and recommended by TCFD transition plan guidance.", recommendation: "Develop detailed transition plan with 5-year interim targets, technology roadmap, and aligned capital allocation strategy." },
-]
-
-const mockRecommendedActions = [
-  { id: "1", title: "Complete Scope 3 Emissions Inventory", description: "Prioritize Category 11 (Use of Sold Products) and Category 1 (Purchased Goods & Services) to address ISSB S2 requirements.", priority: "high" as const, effort: "significant" as const, category: "data" as const, frameworks: ["ISSB S2", "CDP"] },
-  { id: "2", title: "Conduct TNFD LEAP Assessment", description: "Map nature-related dependencies and impacts across operations and value chain using TNFD LEAP framework.", priority: "high" as const, effort: "significant" as const, category: "strategy" as const, frameworks: ["TNFD"] },
-  { id: "3", title: "Enhance Scenario Analysis Coverage", description: "Add 1.5C aligned scenarios (IEA NZE, NGFS) to existing climate scenario analysis framework.", priority: "medium" as const, effort: "moderate" as const, category: "disclosure" as const, frameworks: ["TCFD", "ISSB S2"] },
-  { id: "4", title: "Develop Just Transition Framework", description: "Create comprehensive workforce transition plan addressing reskilling, stakeholder engagement, and social impacts.", priority: "medium" as const, effort: "moderate" as const, category: "strategy" as const, frameworks: ["ESRS E1"] },
-  { id: "5", title: "Establish Climate Transition Plan", description: "Formalize detailed transition plan with interim targets, capital allocation, and governance accountability.", priority: "medium" as const, effort: "significant" as const, category: "governance" as const, frameworks: ["ESRS E1", "TCFD"] },
-  { id: "6", title: "Implement Internal Audit of ESG Data", description: "Strengthen data quality controls and prepare for limited assurance on sustainability disclosures.", priority: "low" as const, effort: "quick-win" as const, category: "governance" as const, frameworks: ["ISSB S2", "ESRS E1"] },
-]
-
-interface AnalysisResult {
-  company: string
-  frameworks: string[]
-  file: File
-  documentType: string
-  pages: number
-  analysis?: ReportAnalysis
-}
-
-function getReportUrlFromSourceText(text: string) {
-  const match = text.match(/Official report URL:\s*(https?:\/\/\S+)/)
-  return match?.[1]
-}
-
-export default function ESGDashboard() {
-  const [showResults, setShowResults] = useState(false)
-  const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null)
-  const [activeTab, setActiveTab] = useState("dashboard")
-  const [companyInput, setCompanyInput] = useState("")
-  const [isSearching, setIsSearching] = useState(false)
-  const [liveAnalysis, setLiveAnalysis] = useState<ReportAnalysis | null>(null)
-  const [analysisError, setAnalysisError] = useState("")
-  const [isLoadingLiveAnalysis, setIsLoadingLiveAnalysis] = useState(false)
-
-  const handleAnalysisComplete = (data: AnalysisResult) => {
-    setAnalysisResult(data)
-    setLiveAnalysis(data.analysis || null)
-    setAnalysisError("")
-    setIsLoadingLiveAnalysis(false)
-    setShowResults(true)
-  }
-
-  useEffect(() => {
-    if (!showResults || !analysisResult || liveAnalysis) return
-    if (analysisResult.file.type !== "text/plain") return
-
-    let cancelled = false
-
-    const loadLiveAnalysis = async () => {
-      setIsLoadingLiveAnalysis(true)
-      setAnalysisError("")
-
-      try {
-        const sourceText = await analysisResult.file.text()
-        const reportUrl = getReportUrlFromSourceText(sourceText)
-
-        if (!reportUrl) return
-
-        const response = await fetch(
-          `/api/analyze-report?reportUrl=${encodeURIComponent(reportUrl)}`
-        )
-        const data = await response.json()
-
-        if (!response.ok || !data.success) {
-          throw new Error(data.error || data.details || "Report analysis failed")
-        }
-
-        if (!cancelled) {
-          setLiveAnalysis(data)
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setAnalysisError(error instanceof Error ? error.message : "Report analysis failed")
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingLiveAnalysis(false)
-        }
-      }
-    }
-
-    void loadLiveAnalysis()
-
-    return () => {
-      cancelled = true
-    }
-  }, [showResults, analysisResult, liveAnalysis])
-
-const handleCompanySearch = () => {
-  if (!companyInput.trim()) return
-
-  setIsSearching(true)
-
-  setTimeout(() => {
-    setAnalysisResult({
-      company: companyInput,
-      frameworks: ["TCFD", "ISSB S2", "CDP"],
-      file: new File([], `${companyInput}-report.pdf`),
-      documentType: "Sustainability Report",
-      pages: 156,
-    })
-
-    setShowResults(true)
-    setIsSearching(false)
-  }, 1500)
-}
-  const handleExportPDF = () => {
-    console.log("Exporting PDF...")
-  }
-
-  const handleExportExcel = () => {
-    console.log("Exporting Excel...")
-  }
-
-  const companyName = analysisResult?.company || "Sample Corporation"
-  const dashboardAnalysis = analysisResult?.analysis || liveAnalysis
-  const analysisData = mapAnalysisToDashboard(dashboardAnalysis)
-  const reportPages = dashboardAnalysis?.pages || analysisResult?.pages || 156
-  const frameworkScores = analysisData?.frameworkScores || mockFrameworkScores
-  const evidenceItems = analysisData?.evidenceItems || mockEvidenceItems
-  const extractions = analysisData?.extractions || mockExtractions
-  const gapRecommendations = analysisData?.gapRecommendations || mockGapRecommendations
-  const strongestDisclosures = analysisData?.strongestDisclosures || mockStrongestDisclosures
-  const missingGaps = analysisData?.missingGaps || mockMissingGaps
-  const recommendedActions = analysisData?.recommendedActions || mockRecommendedActions
-
-  return (
-    <div className="min-h-screen bg-background">
-      <Header activeTab={activeTab} onTabChange={setActiveTab} />
-      
-      <main className="container px-4 py-8 md:px-6 lg:py-12">
-        {activeTab === "requirements" ? (
-          <RequirementLibrary />
-        ) : (
-          <>
-            <div className="mb-8">
-              <h1 className="text-3xl font-bold tracking-tight text-foreground md:text-4xl text-balance">
-                ESG Disclosure Intelligence Copilot
-              </h1>
-              <p className="mt-2 text-lg text-muted-foreground text-pretty">
-                AI-powered analysis of corporate sustainability disclosures against leading ESG frameworks
-              </p>
-            </div>
-
-            {!showResults ? (
-              <UploadWorkflow onAnalysisComplete={handleAnalysisComplete} />
-            ) : (
-          <div className="space-y-8">
-            {/* AI Analysis Workflow */}
-            <AIWorkflowSection isComplete={!isLoadingLiveAnalysis} />
-
-            {/* Export and Report Info Row */}
-            <div className="grid gap-6 lg:grid-cols-2">
-              <ReportCard
-                company={companyName}
-                reportTitle={`${companyName} Sustainability Report 2024`}
-                reportDate="March 15, 2024"
-                reportYear={2024}
-                pages={reportPages}
-                fileSize={analysisResult?.file ? `${(analysisResult.file.size / 1024 / 1024).toFixed(1)} MB` : "12.4 MB"}
-                sourceUrl="#"
-              />
-              <ExportButtons
-                onExportPDF={handleExportPDF}
-                onExportExcel={handleExportExcel}
-              />
-            </div>
-
-            {analysisError && (
-              <p className="text-sm text-red-600">{analysisError}</p>
-            )}
-
-            {/* Framework Scores */}
-            <FrameworkScores scores={frameworkScores} />
-
-            {/* AI Intelligence Section */}
-            <AIIntelligenceSection
-              extractions={extractions}
-              gaps={gapRecommendations}
-            />
-
-            {/* Evidence Table */}
-            <EvidenceTable items={evidenceItems} />
-
-            {/* Disclosures and Gaps */}
-            <div className="grid gap-6 lg:grid-cols-2">
-              <StrongestDisclosures disclosures={strongestDisclosures} />
-              <MissingGaps gaps={missingGaps} />
-            </div>
-
-            {/* Recommended Actions */}
-            <RecommendedActions actions={recommendedActions} />
-
-            {/* Back Button */}
-            <div className="flex justify-center pt-4">
-              <button
-                onClick={() => {
-                  setShowResults(false)
-                  setAnalysisResult(null)
-                  setLiveAnalysis(null)
-                  setAnalysisError("")
-                  setIsLoadingLiveAnalysis(false)
-                }}
-                className="text-sm text-muted-foreground hover:text-foreground transition-colors underline-offset-4 hover:underline"
-              >
-                Start New Analysis
-              </button>
-            </div>
-          </div>
-        )}
-          </>
-        )}
-      </main>
-
-      <footer className="mt-16 border-t border-border pt-6 pb-10 text-sm text-muted-foreground">
-        <div className="container px-4 md:px-6">
-          <p className="font-medium text-foreground mb-2">
-            AI ESG Disclosure Intelligence Copilot
-          </p>
-
-          <p className="mb-2">
-            Prototype developed by Aarti Singh for educational, research, and portfolio purposes.
-          </p>
-
-          <p className="mb-2">
-            This workflow uses publicly available ESG disclosures, sustainability reports, and reporting frameworks including TCFD, ISSB S2, CDP Climate, ESRS E1, and TNFD.
-          </p>
-
-          <p className="mb-2">
-            This project is not affiliated with, endorsed by, or officially connected to any reporting framework organization or company referenced within the prototype.
-          </p>
-
-          <p>
-            &copy; 2026 Aarti Singh. All rights reserved.
-          </p>
-        </div>
-      </footer>
-    </div>
-  )
+ return <div className="min-h-screen bg-background"><Header activeTab={tab} onTabChange={setTab}/><main className="mx-auto max-w-7xl px-5 py-8 space-y-6">
+ {tab==="requirements"?<RequirementLibrary/>:<>
+ <div><h1 className="text-3xl font-bold">ESG Disclosure Intelligence Copilot</h1><p className="mt-2 text-muted-foreground">Discover public reports, retrieve disclosure evidence and review alignment across ESG frameworks.</p></div>
+ {!analysis?<UploadWorkflow onAnalysisComplete={data=>{setResult(data);setReviews({});setTab("dashboard")}}/>:<>
+ <Card className="border-border/50 shadow-sm"><CardHeader><div className="flex items-center justify-between"><div><CardTitle className="text-lg">Disclosure Analysis Workflow</CardTitle><CardDescription>{analysis.assessmentNotice||"Document processing complete · evidence screening"}</CardDescription></div><Badge variant="outline">{analysis.assessmentMode==="contextual"?"AI assessment available":"Screening complete"}</Badge></div></CardHeader><CardContent className="space-y-5"><div className="relative"><div className="absolute left-[19px] top-6 bottom-6 w-0.5 bg-border"/><div className="relative space-y-1">{[{title:"Report Discovery",detail:"One source selected for assessment",done:true},{title:"PDF Extraction",detail:(analysis.pages??0)+" pages processed",done:true},{title:"ESG Disclosure Detection",detail:retrieved+" requirements with retrieved evidence",done:true},{title:"Framework Mapping",detail:findings.length+" selected screening items across "+groups.length+" frameworks",done:true},{title:"Readiness Scoring",detail:evaluated+" items assessed; alignment not inferred from retrieval",done:evaluated===findings.length},{title:"Gap Analysis",detail:analysis.assessmentMode==="contextual"?"Contextual findings and gaps identified where evidence permits":"Potential gaps flagged for validation",done:analysis.assessmentMode==="contextual"},{title:"Recommendation Generation",detail:analysis.assessmentMode==="contextual"?"Evidence-specific recommendations available":"Requirement-library review guidance available",done:true}].map(s=><div key={s.title} className="flex items-center gap-4 p-2"><div className={"z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border "+(s.done?"bg-primary text-primary-foreground":"bg-background text-muted-foreground")}>{s.done?<CheckCircle2 className="h-5 w-5"/>:<AlertCircle className="h-5 w-5"/>}</div><div><p className="font-medium">{s.title}</p><p className="text-sm text-muted-foreground">{s.detail}</p></div></div>)}</div></div><div className="grid grid-cols-2 gap-3 md:grid-cols-4">{[["Documents",1],["Requirements",findings.length],["PDF pages",analysis.pages??0],["Assessed",evaluated]].map(([label,value])=><div key={label} className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">{label}</p><p className="text-xl font-semibold">{value}</p></div>)}</div></CardContent></Card>
+ <div className="grid gap-4 lg:grid-cols-2"><Card><CardHeader><CardTitle className="text-lg">Source report</CardTitle></CardHeader><CardContent className="space-y-2"><p className="font-semibold">{result?.documentType}</p><p className="text-sm text-muted-foreground">{result?.company} · {analysis.pages??"Unknown"} pages · {(analysis.textLength||0).toLocaleString()} characters</p><p className="text-sm">Extraction quality: {analysis.extractionQuality||"Unknown"}</p>{analysis.reportUrl&&<a className="text-sm underline" target="_blank" rel="noreferrer" href={analysis.reportUrl}>View original report</a>}{analysis.warning&&<p className="text-sm text-amber-700">{analysis.warning}</p>}</CardContent></Card><Card><CardHeader><CardTitle className="text-lg">Export Analysis Results</CardTitle><CardDescription>Preliminary assessment of a limited requirement library, not official scores or assurance. {analysis.assessmentNotice}</CardDescription></CardHeader><CardContent className="flex flex-wrap gap-2"><Button onClick={reset}>New assessment</Button><Button variant="outline" onClick={exportJson}><Download className="mr-2 h-4 w-4"/>Export evidence JSON</Button></CardContent></Card></div>
+ <Card><CardHeader><CardTitle>Executive summary</CardTitle><CardDescription>Decision support for this source and selected screening library only.</CardDescription></CardHeader><CardContent className="space-y-3"><p className="text-sm">{result?.company}: {supported} supported, {findings.filter(f=>status(f)==="Partial").length} partially supported, {findings.length-evaluated} not assessed or pending review, out of {findings.length} screening items.</p><div className="grid gap-3 md:grid-cols-2"><div className="rounded border p-3"><p className="font-medium text-sm">Supported disclosure highlights</p>{findings.filter(f=>status(f)==="Supported").slice(0,3).map(f=><p key={f.id} className="mt-2 text-sm">{f.requirement} · {f.framework}</p>) }{!supported&&<p className="text-sm text-muted-foreground">No supported item yet.</p>}</div><div className="rounded border p-3"><p className="font-medium text-sm">Priority verification</p>{priorities.slice(0,3).map(f=><p key={f.id} className="mt-2 text-sm">{f.requirement} · {status(f)}</p>)}</div></div><p className="text-xs text-muted-foreground">Priority order favors incomplete assessed disclosures, then other assessed items, then unassessed items; not a materiality or risk ranking.</p></CardContent></Card><Card><CardHeader><div className="flex flex-wrap justify-between gap-4"><div><CardTitle>Framework Readiness Dashboard</CardTitle><CardDescription>Preliminary screening and reviewed outcomes for selected requirements.</CardDescription></div><div className="text-right"><p className="text-2xl font-bold">{evaluated}/{findings.length}</p><p className="text-xs text-muted-foreground">AI or human assessed items</p></div></div></CardHeader><CardContent><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{groups.map(g=>{const fs=findings.filter(f=>f.framework===g);const counts=["Supported","Partial","Mentioned only","Not supported","Not found","Extraction unclear","Not assessed","Needs review"].map(s=>({s,n:fs.filter(f=>status(f)===s).length}));const done=fs.filter(f=>aiAssessed(f)||(reviews[f.id]&&reviews[f.id]!=="Needs review")).length;const points=fs.reduce((sum,f)=>sum+(status(f)==="Supported"?1:status(f)==="Partial"?0.5:0),0);return <div key={g} className="rounded-xl border p-4"><div className="flex justify-between"><strong>{g}</strong><span className="text-xs text-muted-foreground">{done}/{fs.length} assessed</span></div><div className="my-3 h-3 rounded-full bg-muted overflow-hidden flex">{counts.map(({s,n},i)=><div key={s} title={s+": "+n} className={["bg-emerald-500","bg-amber-500","bg-yellow-200","bg-red-500","bg-slate-500","bg-violet-300","bg-slate-200","bg-slate-300"][i]} style={{width:n/fs.length*100+"%"}}/>)}</div><div className="space-y-1">{counts.map(v=><button key={v.s} onClick={()=>{setFramework(g);setFilter(v.s)}} className="flex w-full justify-between text-xs hover:underline"><span>{v.s}</span><strong>{v.n}</strong></button>)}</div><p className="mt-3 text-xs text-muted-foreground">{done===fs.length?Math.round(points/fs.length*100)+"% preliminary evidence alignment":done?Math.round(points/done*100)+"% of assessed items (not overall readiness)":"Alignment not yet assessed"}</p></div>})}</div></CardContent></Card>
+ <div className="grid gap-6 lg:grid-cols-2"><Card className="border-border/50 shadow-sm"><CardHeader><CardTitle className="text-lg">Evidence Extraction</CardTitle><CardDescription>Potential disclosures retrieved from the selected report</CardDescription></CardHeader><CardContent className="space-y-3">{findings.filter(hasEvidence).map(f=><details key={f.id} className="rounded-lg border p-3"><summary className="cursor-pointer flex items-center justify-between gap-3"><span className="font-medium text-sm">{f.requirement}</span><span className={"rounded px-2 py-1 text-xs "+tone(status(f))}>{status(f)}</span></summary><div className="mt-3">{evidence(f)}<div className="mt-2 flex flex-wrap gap-1">{Array.from(new Set([f.framework,...(f.relatedFrameworks||[])])).map(fw=><Badge key={fw} variant="secondary">{fw}</Badge>)}</div><p className="mt-1 text-xs text-muted-foreground">Potential framework relationships, not equivalent compliance.</p></div></details>)}{!retrieved&&<p className="text-sm text-muted-foreground">No candidate evidence retrieved.</p>}</CardContent></Card><Card className="border-border/50 shadow-sm"><CardHeader><CardTitle className="text-lg">Gap &amp; Recommendation Engine</CardTitle><CardDescription>Requirement-specific review guidance; absence of a match is not proof of a gap.</CardDescription></CardHeader><CardContent className="space-y-3">{priorities.map(f=><details key={f.id} className="rounded-lg border p-3"><summary className="cursor-pointer font-medium text-sm">{f.requirement} <Badge variant="secondary">{f.framework}</Badge></summary><p className="mt-2 text-xs text-muted-foreground">{status(f)}</p><div className="mt-2">{evidence(f)}</div></details>)}</CardContent></Card></div>
+ <Card><CardHeader><CardTitle>Evidence and gap mapping</CardTitle><CardDescription>Inspect a short source excerpt, open the PDF page and record your review decision.</CardDescription></CardHeader><CardContent className="space-y-4"><div className="flex flex-wrap gap-2"><select aria-label="Framework" className="rounded border bg-background p-2 text-sm" value={framework} onChange={e=>setFramework(e.target.value)}>{["All",...groups].map(g=><option key={g}>{g}</option>)}</select><select aria-label="Status" className="rounded border bg-background p-2 text-sm" value={filter} onChange={e=>setFilter(e.target.value)}>{["All","Not assessed","Needs review","Supported","Partial","Mentioned only","Not supported","Not found","Extraction unclear"].map(s=><option key={s}>{s}</option>)}</select><input aria-label="Search requirements" className="rounded border bg-background p-2 text-sm flex-1 min-w-40" placeholder="Search requirements or evidence" value={query} onChange={e=>setQuery(e.target.value)}/></div><div className="overflow-x-auto rounded-lg border"><table className="w-full min-w-[760px] text-sm"><thead className="bg-muted/60 text-left"><tr>{["Framework","Requirement","Status","Evidence preview","Page","Review"].map(h=><th key={h} className="p-3">{h}</th>)}</tr></thead><tbody>{visible.map(f=><tr key={f.id} className="border-t align-top"><td className="p-3"><Badge variant="secondary">{f.framework}</Badge></td><td className="p-3 min-w-44 font-medium">{f.requirement}</td><td className="p-3"><span className={"inline-block rounded px-2 py-1 text-xs "+tone(status(f))}>{status(f)}</span></td><td className="p-3 w-[34%]"><p className="line-clamp-2">{f.sourceEvidence?.[0]?.quote||"No candidate retrieved"}</p><details className="mt-2"><summary className="cursor-pointer text-emerald-700 text-xs">Inspect evidence and guidance</summary><div className="mt-2">{evidence(f)}</div></details></td><td className="p-3">{pageLink(f.pageRef)?<a className="underline" href={pageLink(f.pageRef)} target="_blank" rel="noreferrer">{f.pageRef}</a>:f.pageRef||"—"}</td><td className="p-3"><select aria-label={"Review "+f.requirement} className="rounded border bg-background p-1 text-xs max-w-32" value={reviews[f.id]||""} onChange={e=>setReviews(prev=>{const next={...prev};if(!e.target.value)delete next[f.id];else next[f.id]=e.target.value as Review;return next})}><option value="">Unreviewed</option>{["Supported","Partial","Not supported","Needs review"].map(s=><option key={s}>{s}</option>)}</select></td></tr>)}</tbody></table>{!visible.length&&<p className="p-4 text-sm text-muted-foreground">No matching items.</p>}</div></CardContent></Card>
+ <div className="grid gap-4 lg:grid-cols-2"><Card><CardHeader><CardTitle className="flex items-center gap-2"><CheckCircle2 className="h-5 w-5 text-emerald-600"/>Strongest supported disclosures</CardTitle><CardDescription>{supported} items supported in preliminary assessment</CardDescription></CardHeader><CardContent className="space-y-3">{findings.filter(f=>status(f)==="Supported").slice(0,6).map(f=><details key={f.id} className="rounded-lg border p-3"><summary className="cursor-pointer font-medium">{f.requirement}</summary>{evidence(f)}</details>)}{!supported&&<p className="text-sm text-muted-foreground">No supported disclosure identified in this assessment.</p>}</CardContent></Card><Card><CardHeader><CardTitle className="flex items-center gap-2"><AlertCircle className="h-5 w-5 text-amber-600"/>Potential gaps and review priorities</CardTitle><CardDescription>Items needing confirmation, not established omissions</CardDescription></CardHeader><CardContent className="space-y-3">{findings.filter(f=>["Not found","Extraction unclear","Partial","Not supported"].includes(status(f))).slice(0,6).map(f=><div key={f.id} className="rounded-lg border p-3"><p className="font-medium">{f.requirement}</p><p className="text-xs text-muted-foreground">{f.framework} · {status(f)}</p><p className="mt-2 text-sm">{f.recommendation||"Check other corporate disclosures and source completeness."}</p></div>)}</CardContent></Card></div>
+ <Card><CardHeader><CardTitle>Recommended next actions</CardTitle><CardDescription>Evidence-specific verification tasks, not assertions of noncompliance.</CardDescription></CardHeader><CardContent className="space-y-3 text-sm">{priorities.slice(0,5).map((f,i)=><div key={f.id} className="rounded border p-3"><p className="font-medium">{i+1}. {f.requirement}</p><p className="text-xs text-muted-foreground">{f.framework} · {status(f)}</p><p className="mt-1">{f.recommendation}</p></div>)}<div className="rounded border p-3"><p className="font-medium">Cross-framework evidence reuse opportunities</p><p className="text-xs text-muted-foreground mb-2">Potential mappings from the prototype library; validate each destination requirement independently.</p>{reuse.slice(0,6).map(f=><div key={f.id} className="mt-2 border-t pt-2"><p>{f.requirement}</p><p className="text-xs text-muted-foreground">{f.framework} → {(f.relatedFrameworks||[]).join(", ")} · PDF page {f.pageRef||"unavailable"}</p></div>)}{!reuse.length&&<p className="text-xs">No assessed reuse candidates yet.</p>}</div>{[{t:"Validate source and reporting period",d:"Confirm the selected document is official and relevant."},{t:"Complete evidence review",d:reviewed+" of "+findings.length+" items reviewed. Confirm source context before assigning a status."},{t:"Investigate potential gaps",d:"Check other company reports and applicable framework requirements before recommending disclosure changes."}].map((a,i)=><div key={a.t} className="flex gap-3 rounded-lg border p-3"><span className="font-bold text-emerald-700">{i+1}</span><div><p className="font-medium">{a.t}</p><p className="text-muted-foreground">{a.d}</p></div></div>)}</CardContent></Card>
+ </>}</>}
+ </main><footer className="mx-auto max-w-7xl border-t px-5 py-6 text-sm text-muted-foreground">Prototype developed by Aarti Singh for educational, research and portfolio purposes. Not affiliated with reporting framework organizations.</footer></div>
 }
