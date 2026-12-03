@@ -973,8 +973,8 @@ async function analyzePdf(buffer:Buffer, company:string, selected:string[]) {
 
 async function authorizeAI(request:Request) {
   if(process.env.ESG_AI_ENABLED!=="true") return null
-  const url=process.env.UPSTASH_REDIS_REST_URL
-  const token=process.env.UPSTASH_REDIS_REST_TOKEN
+  const url=process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL
+  const token=process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN
   if(!url||!token||!process.env.AI_GATEWAY_API_KEY) return NextResponse.json({error:"Public AI quota is not configured yet."},{status:503})
   const day=new Date().toISOString().slice(0,10)
   const ip=(request.headers.get("x-vercel-forwarded-for")||"unknown").split(",")[0].trim()
